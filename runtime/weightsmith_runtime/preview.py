@@ -70,7 +70,7 @@ def preview(data: dict, graph: dict | None) -> dict[str, Any]:
         return {"ok": False, "error": f"unknown data source {src!r}"}
     if src == "synthetic":
         cfg["n"] = min(cfg.get("n", 4096), ROWS)
-    elif src in ("mnist", "hf"):
+    elif src in ("mnist", "hf", "tokens"):
         cfg["limit"] = min(cfg.get("limit") or ROWS, ROWS)
     try:
         fields = d.SOURCES[src](cfg)

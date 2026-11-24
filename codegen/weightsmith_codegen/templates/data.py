@@ -47,6 +47,33 @@ class TensorDict(Dataset):
         return {k: v[i] for k, v in self.fields.items()}
 
 
+class TokenWindows(Dataset):
+    """Next-token windows over a flat token file (nanoGPT's train.bin), read through a memory map.
+
+    Window i is tokens[i*T : i*T+T] as x and the same span shifted by one as y; nothing is loaded up
+    front, so the file can be far larger than memory.
+    """
+
+    DTYPES = ("uint16", "uint32", "int32", "int64")
+
+    def __init__(self, cfg: dict):
+        dtype = cfg.get("dtype", "uint16")
+        if dtype not in self.DTYPES:
+            raise ValueError(f"tokens: dtype must be one of {', '.join(self.DTYPES)}, not {dtype!r}")
+        self.ids = np.memmap(_uri_path(cfg["uri"]), dtype=dtype, mode="r")
+        self.t = int(cfg.get("length", 128))
+        self.n = max((len(self.ids) - 1) // self.t, 0)
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, i):
+        if not 0 <= i < self.n:
+            raise IndexError(i)
+        w = torch.from_numpy(self.ids[i * self.t : (i + 1) * self.t + 1].astype(np.int64))
+        return {"x": w[:-1], "y": w[1:]}
+
+
 # ------------------------------------------------------------------- sources
 
 
@@ -128,6 +155,13 @@ def _text(cfg: dict) -> dict[str, torch.Tensor]:
     x = ids[: n * t].view(n, t)
     y = ids[1 : n * t + 1].view(n, t)
     return {"x": x, "y": y}
+
+
+def _tokens(cfg: dict) -> dict[str, torch.Tensor]:
+    """The first `limit` windows of a token file as tensors (the preview); training reads TokenWindows lazily."""
+    ds = TokenWindows(cfg)
+    rows = [ds[i] for i in range(min(cfg.get("limit") or len(ds), len(ds)))]
+    return {k: torch.stack([r[k] for r in rows]) if rows else torch.zeros(0, ds.t, dtype=torch.long) for k in ("x", "y")}
 
 
 def _columns(df, fields: dict) -> dict[str, torch.Tensor]:
@@ -252,6 +286,7 @@ SOURCES = {
     "mnist": _mnist,
     "synthetic": _synthetic,
     "text": _text,
+    "tokens": _tokens,
     "csv": _csv,
     "parquet": _parquet,
     "hf": _hf,
@@ -306,13 +341,19 @@ def _fit_inputs(fields: dict[str, torch.Tensor], inputs: dict) -> dict[str, torc
 
 def build(cfg: dict) -> tuple[Dataset, Dataset]:
     data = cfg["data"]
+    split = data.get("split", {})
+    if data["source"] == "tokens":
+        # lazy, and split by position: the last `val` share is validation. A permutation would be a
+        # list of every window index, which is gigabytes for a large corpus; ranges cost nothing.
+        ds = TokenWindows(data)
+        n_val = int(len(ds) * split.get("val", 0.1))
+        return Subset(ds, range(len(ds) - n_val)), Subset(ds, range(len(ds) - n_val, len(ds)))
     fields = SOURCES[data["source"]](data)
     fields = _preprocess(fields, data.get("preprocess", []))
     fields = _fit_inputs(fields, data.get("inputs", {}))
     keep = set(data.get("inputs", {})) | set(data.get("targets", []))
     fields = {k: v for k, v in fields.items() if not keep or k in keep}
     ds = TensorDict(fields)
-    split = data.get("split", {})
     n_val = int(len(ds) * split.get("val", 0.1))
     perm = torch.randperm(len(ds), generator=torch.Generator().manual_seed(split.get("seed", 0))).tolist()
     # the permutation only picks the val samples; both sides keep the data's order, so shuffle: false trains in order
@@ -329,7 +370,7 @@ def fingerprint(cfg: dict) -> str:
         paths = [CACHE / "mnist" / v for v in MNIST_FILES.values()]
         if not all(p.exists() for p in paths):
             _mnist({"limit": 1})
-    elif src in ("csv", "parquet", "text") or (src in ("sft", "triplets") and data.get("uri")):
+    elif src in ("csv", "parquet", "text", "tokens") or (src in ("sft", "triplets") and data.get("uri")):
         paths = [_uri_path(data["uri"])]
     elif src == "imagefolder":
         paths = sorted(p for p in _uri_path(data["uri"]).rglob("*") if p.is_file())

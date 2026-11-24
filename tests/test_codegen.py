@@ -193,3 +193,26 @@ def test_split_keeps_the_data_order():
     assert len(val) == 10 and sorted(train.indices + val.indices) == list(range(40))
     train, _ = data.build({"data": {"source": "synthetic", "n": 40, "split": {"val": 0.0}}})
     assert train.indices == list(range(40))
+
+
+def test_tokens_source_reads_windows_lazily(tmp_path):
+    import importlib.util
+
+    import numpy as np
+    from weightsmith_runtime.preview import preview
+
+    spec = importlib.util.spec_from_file_location("data_tpl", ROOT / "codegen" / "weightsmith_codegen" / "templates" / "data.py")
+    data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data)
+    np.arange(1001, dtype=np.uint16).tofile(tmp_path / "train.bin")  # 1000 targets: 10 windows of 100
+    cfg = {"source": "tokens", "uri": str(tmp_path / "train.bin"), "length": 100, "split": {"val": 0.2}}
+    train, val = data.build({"data": cfg})
+    assert isinstance(train.dataset.ids, np.memmap)
+    assert (len(train), len(val)) == (8, 2) and list(val.indices) == [8, 9]  # the tail is validation
+    w = val[1]
+    assert w["x"].dtype == torch.long and w["x"][0] == 900 and w["y"][-1] == 1000
+    assert torch.equal(w["y"][:-1], w["x"][1:])
+    p = preview(cfg, None)
+    assert p["ok"], p
+    with pytest.raises(ValueError, match="dtype"):
+        data.build({"data": {**cfg, "dtype": "float32"}})

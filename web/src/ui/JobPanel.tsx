@@ -114,6 +114,7 @@ const SOURCE_FIELDS: Record<string, string[]> = {
   mnist: ["limit"],
   synthetic: ["kind", "n", "dim", "classes", "length", "vocab", "seed"],
   text: ["uri", "length"],
+  tokens: ["uri", "length", "dtype"],
   csv: ["uri", "fields"],
   parquet: ["uri", "fields"],
   hf: ["uri", "subset", "split_name", "fields", "limit"],
@@ -259,7 +260,7 @@ interface PreviewState {
 }
 
 /** Sources that are cheap enough to preview on every change; the rest wait for a click. */
-const AUTO_PREVIEW = new Set(["synthetic", "mnist", "csv", "parquet", "text", "sft", "triplets"]);
+const AUTO_PREVIEW = new Set(["synthetic", "mnist", "csv", "parquet", "text", "tokens", "sft", "triplets"]);
 const previewCache = new Map<string, DataPreview>();
 
 function usePreview(): [PreviewState, () => void] {
