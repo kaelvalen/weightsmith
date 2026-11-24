@@ -332,8 +332,12 @@ def fingerprint(cfg: dict) -> str:
         paths = [_uri_path(data["uri"])]
     elif src == "imagefolder":
         paths = sorted(p for p in _uri_path(data["uri"]).rglob("*") if p.is_file())
+    base = _uri_path(data["uri"]) if src == "imagefolder" else None
     for p in paths:
-        h.update(p.name.encode())
+        # imagefolder labels are directory names, so the path relative to the root is part of the
+        # content; the length prefixes keep name/bytes boundaries unambiguous
+        name = (p.relative_to(base).as_posix() if base else p.name).encode()
+        h.update(len(name).to_bytes(8, "little") + name + p.stat().st_size.to_bytes(8, "little"))
         with open(p, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)

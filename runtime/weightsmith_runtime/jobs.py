@@ -285,7 +285,9 @@ class JobManager:
             self.store.update_run(rid, summary={"gate": {k: ev[k] for k in ("mean", "max", "kappa", "passed", "prompts") if k in ev}})
         elif t == "error":
             self.store.update_run(rid, error={k: v for k, v in ev.items() if k not in ("seq", "ts", "run", "type")})
-            if ev.get("class") in ("nan", "oom", "shape", "runtime", "crash"):
+            # A live process is still flushing (trainscope, checkpoints) after its error event:
+            # _reap turns the exit code into the terminal state once the files are complete.
+            if ev.get("class") in ("nan", "oom", "shape", "runtime", "crash") and rid not in self.live:
                 self.store.update_run(rid, status="failed")
 
     def subscribe(self, rid: str) -> asyncio.Queue:
