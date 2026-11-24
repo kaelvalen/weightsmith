@@ -557,3 +557,23 @@ class TestDiskWriter:
         assert rows[0]["plugin"] == "test_plugin"
         assert rows[0]["metric"] == "metric_a"
         assert rows[-1]["value"] == 11.0
+
+
+def test_layer_rows_are_batched_but_never_held_past_the_time_limit(tmp_path, monkeypatch):
+    from trainscope.core.config import TrainScopeConfig
+    from trainscope.io import writer as w
+
+    clock = [100.0]
+    monkeypatch.setattr(w.time, "monotonic", lambda: clock[0])
+    dw = w.DiskWriter(tmp_path / "run", TrainScopeConfig(run_dir=str(tmp_path), run_name="run"))
+    on_disk = lambda: len(w.read_arrow_rows_sync(dw._layer_path("l"))) if dw._layer_path("l").exists() else 0
+    for step in range(10):  # fast steps: buffered, well under LAYER_FLUSH_ROWS
+        dw.append_layer("l", {"step": step})
+    assert on_disk() == 0
+    clock[0] += w.LAYER_FLUSH_SECONDS  # a slow step: everything so far is written
+    dw.append_layer("l", {"step": 10})
+    assert on_disk() == 11
+    for step in range(11, 11 + w.LAYER_FLUSH_ROWS):
+        dw.append_layer("l", {"step": step})
+    assert on_disk() == 11 + w.LAYER_FLUSH_ROWS
+    dw.close()

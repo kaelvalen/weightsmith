@@ -79,6 +79,8 @@ MOE_SCHEMA = pa.schema(
 )
 
 FLUSH_INTERVAL = 5
+LAYER_FLUSH_ROWS = 50
+LAYER_FLUSH_SECONDS = 2.0
 
 
 def _make_global_batch(rows: list[dict]) -> pa.RecordBatch:
@@ -331,6 +333,7 @@ class DiskWriter:
 
         self._global_buffer: list[dict] = []
         self._layer_buffers: dict[str, list[dict]] = {}
+        self._layer_flushed_at: dict[str, float] = {}
         self._plugin_metrics_buffer: list[dict] = []
         self._moe_buffer: list[dict] = []
 
@@ -342,7 +345,6 @@ class DiskWriter:
         # reads the on-disk file back, so long runs do not grow these lists
         # unboundedly.
         self._all_global_rows: list[dict] = []
-        self._all_layer_rows: dict[str, list[dict]] = {}
         self._all_plugin_metrics_rows: list[dict] = []
         self._all_moe_rows: list[dict] = []
         # Total number of persisted rows (including rows loaded for resume).
@@ -435,8 +437,7 @@ class DiskWriter:
             for path in layers_dir.glob("*.arrow"):
                 layer_name = self._decode_layer_name(path.name)
                 try:
-                    rows = read_arrow_rows_sync(path)
-                    self._all_layer_rows[layer_name] = rows
+                    read_arrow_rows_sync(path)  # unreadable: logged below, not resumed
                     self._layer_files.add(layer_name)
                     self._needs_compaction.add(f"layer:{layer_name}")
                 except Exception:
@@ -510,10 +511,15 @@ class DiskWriter:
     def append_layer(self, layer_name: str, snap: dict):
         if self._closed:
             raise RuntimeError("DiskWriter is closed")
-        if layer_name not in self._layer_buffers:
-            self._layer_buffers[layer_name] = []
-        self._layer_buffers[layer_name].append(snap)
-        if len(self._layer_buffers[layer_name]) >= FLUSH_INTERVAL:
+        buf = self._layer_buffers.setdefault(layer_name, [])
+        buf.append(snap)
+        # One batch per layer costs the same for 5 rows as for 50, and a model has
+        # hundreds of layers: write in larger batches, but never hold rows longer
+        # than LAYER_FLUSH_SECONDS so a live reader stays current on slow steps.
+        now = time.monotonic()
+        since = self._layer_flushed_at.setdefault(layer_name, now)
+        if len(buf) >= LAYER_FLUSH_ROWS or now - since >= LAYER_FLUSH_SECONDS:
+            self._layer_flushed_at[layer_name] = now
             self._flush_layer(layer_name)
 
     def append_plugin_metrics(self, step: int, plugin_name: str, metrics: dict[str, float]):
@@ -634,7 +640,6 @@ class DiskWriter:
             return
         del self._layer_buffers[layer_name]
 
-        self._all_layer_rows[layer_name] = self._all_layer_rows.get(layer_name, []) + rows
         self._layer_files.add(layer_name)
 
         key = f"layer:{layer_name}"
@@ -647,7 +652,6 @@ class DiskWriter:
             # from disk + new rows, keep only the current window in memory.
             on_disk = read_arrow_rows_sync(self._layer_path(layer_name))
             all_rows = on_disk + rows
-            self._all_layer_rows[layer_name] = rows
             self._layer_streams[layer_name] = self._reopen_compacted_stream(
                 self._layer_path(layer_name),
                 LAYER_SCHEMA,
