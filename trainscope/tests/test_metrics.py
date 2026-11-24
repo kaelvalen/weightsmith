@@ -233,3 +233,27 @@ def test_activation_median_is_exact_when_small_and_close_when_sampled():
     assert compute_activation_metrics(big)["act_median"] == pytest.approx(
         exact, abs=0.02 * big.std().item()
     )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")
+def test_fused_metrics_hold_one_float_copy_at_a_time():
+    """A frozen bf16 model used to OOM: every parameter's fp32 copy was alive at once."""
+    weights = [torch.randn(4096, 4096, device="cuda").bfloat16() for _ in range(4)]  # fp32 copy: 64 MB each
+    copy = 4096 * 4096 * 4
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    base = torch.cuda.memory_allocated()
+    _fused_param_metrics(weights, [None] * len(weights), "cuda")
+    assert torch.cuda.max_memory_allocated() - base < 2 * copy
+
+
+def test_histogram_in_chunks_matches_one_pass(monkeypatch):
+    from trainscope.core import metrics
+
+    w = torch.randn(1003)
+    w[[5, 600]] = float("nan")
+    w[900] = float("inf")
+    whole = metrics.compute_weight_histogram(w, n_bins=8)
+    monkeypatch.setattr(metrics, "HIST_CHUNK", 100)  # 11 chunks, non-finite values in two of them
+    assert metrics.compute_weight_histogram(w, n_bins=8) == whole
+    assert sum(whole[0]) == 1000

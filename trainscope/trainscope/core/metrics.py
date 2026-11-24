@@ -9,6 +9,8 @@ try:
 except ImportError:  # torch < 2.4: no public DTensor, so no FSDP2 parameters either
     DTensor = None  # type: ignore[assignment,misc]
 
+HIST_CHUNK = 1 << 24  # elements per float copy in compute_weight_histogram (64 MB)
+
 
 def _is_dtensor(tensor: torch.Tensor) -> TypeGuard[DTensor]:
     return DTensor is not None and isinstance(tensor, DTensor)
@@ -263,10 +265,13 @@ def _fused_param_metrics(
     max(-min, max). A non-finite statistic (overflow/NaN) falls back to the
     exact per-tensor functions so inf norms and nan/inf ratios stay as before.
     """
-    tensors = [_to_compute_device(t, dev) for t in [*weights, *(g for g in grads if g is not None)]]
+    tensors = [*weights, *(g for g in grads if g is not None)]
     scalars = []
     for t in tensors:
-        scalars += [*torch.std_mean(t, correction=0), *torch.aminmax(t)]
+        # one float copy at a time: holding them all is 4 bytes per parameter (6 GB for a frozen 1.5B model)
+        f = _to_compute_device(t, dev)
+        scalars += [*torch.std_mean(f, correction=0), *torch.aminmax(f)]
+        del f
     vals = torch.stack(scalars).tolist()
 
     def stats(j: int) -> tuple[float, float, float, float, float] | None:
@@ -321,26 +326,54 @@ def compute_weight_histogram(
 
     if _is_sharded(weight):
         return _sharded_histogram(weight, n_bins)
-    w_f = _to_compute_device(_unshard(weight), device)
-    finite = w_f[torch.isfinite(w_f)]
+    flat = _unshard(weight).detach().flatten()
+    if flat.numel() <= HIST_CHUNK:
+        # the many small tensors of a model: one float copy, the fewest kernels
+        finite = (w_f := _to_compute_device(flat, device))[torch.isfinite(w_f)]
+        n_finite = finite.numel()
+        if n_finite:
+            w_min, w_max = float(finite.min().item()), float(finite.max().item())
+        parts = (finite,)
+    else:
+        # a large tensor (a vocab embedding is ~1 GB in fp32): two passes over
+        # chunks, so memory stays at one chunk instead of three copies
+        parts = flat.split(HIST_CHUNK)
+        lo, hi, n = [], [], []
+        for chunk in parts:
+            c = chunk.to(device).float()
+            fin = torch.isfinite(c)
+            lo.append(torch.where(fin, c, math.inf).amin())
+            hi.append(torch.where(fin, c, -math.inf).amax())
+            n.append(fin.sum())
+        # one read-back; float64 so counts above 2**24 stay exact
+        w_min, w_max, n_finite = torch.stack(
+            [torch.stack(lo).amin().double(), torch.stack(hi).amax().double(), torch.stack(n).sum().double()]
+        ).tolist()
+        n_finite = int(n_finite)
 
-    if finite.numel() == 0:
+    if n_finite == 0:
         edges = [0.0] * (n_bins + 1)
         counts = [0.0] * n_bins
         return counts, edges
 
-    w_min = float(finite.min().item())
-    w_max = float(finite.max().item())
-
     if w_min == w_max:
         counts_t = torch.zeros(n_bins)
-        counts_t[n_bins // 2] = float(finite.numel())
+        counts_t[n_bins // 2] = float(n_finite)
         step = 1.0
         edges_list = [float(w_min + i * step - step * n_bins / 2) for i in range(n_bins + 1)]
         return [float(v) for v in counts_t.tolist()], edges_list
 
     # histc, not histogram: same equal-width bins over [min, max], but it also
-    # has a CUDA kernel, so config.device="cuda" works.
-    counts_t = torch.histc(finite, bins=n_bins, min=w_min, max=w_max)
+    # has a CUDA kernel, so config.device="cuda" works. In chunks, non-finite
+    # values are moved below the range, where histc ignores them.
+    if len(parts) == 1:
+        counts_t = torch.histc(parts[0], bins=n_bins, min=w_min, max=w_max)
+    else:
+        counts_t = sum(
+            torch.histc(
+                torch.where(torch.isfinite(c), c, w_min - 1.0), bins=n_bins, min=w_min, max=w_max
+            ).double()
+            for c in (chunk.to(device).float() for chunk in parts)
+        )
     edges_t = torch.linspace(w_min, w_max, n_bins + 1)
     return [float(v) for v in counts_t.tolist()], [float(v) for v in edges_t.tolist()]
