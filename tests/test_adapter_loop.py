@@ -125,3 +125,18 @@ def test_export_hf_folds_lora_into_a_transformers_checkpoint(imported, tmp_path)
     tuned = transformers.Qwen2ForCausalLM.from_pretrained(out).state_dict()
     moved = {k for k in tuned if not torch.equal(tuned[k], base[k])}
     assert moved == {f"model.layers.{i}.self_attn.{p}.weight" for i in range(2) for p in ("q_proj", "v_proj")}  # LoRA, merged
+
+
+def test_try_it_answers_the_same_with_the_kv_cache(imported, tmp_path):
+    from weightsmith_runtime import playground
+
+    job = fact_job(imported, kappa=1e9)
+    with TestClient(create_app(tmp_path / "ws", web_dist=tmp_path / "x")) as c:
+        rec = c.post("/api/runs", json=job).json()
+        assert wait(c, rec["id"])["status"] == "completed"
+        run_dir = tmp_path / "ws" / "runs" / rec["id"]
+    for adapters in (True, False):
+        fast = playground.generate(run_dir, "Where is the Eiffel Tower?", adapters=adapters, max_new_tokens=12)
+        slow = playground.generate(run_dir, "Where is the Eiffel Tower?", adapters=adapters, max_new_tokens=12, use_cache=False)
+        assert fast["cached"] and not slow["cached"]
+        assert fast["text"] == slow["text"]

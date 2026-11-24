@@ -75,7 +75,13 @@ class Attention(nn.Module):
 
     Grouped-query when kv_heads < heads; RoPE (rotate-half) or none; per-head QK-norm
     ("rms" learned, "l2" plain); chunked local attention; optional additive bias heads×T×T.
+
+    kv_cache, when set (Try it sets it): {"slots": [], "i": 0, "pos": 0} shared by every cached module.
+    Each call appends its keys and values to the next slot (a tied loop calls this module once per
+    repeat, so slots are per call, not per module); pos is how many tokens came before x.
     """
+
+    kv_cache = None
 
     def __init__(self, dim: int, heads: int, kv_heads: int | None = None, causal: bool = False, dropout: float = 0.0,
                  bias: bool = True, o_bias: bool = True, rope: bool = False, rope_theta: float = 10000.0,
@@ -127,8 +133,10 @@ class Attention(nn.Module):
         v = self.v_proj(x).view(B, T, self.kv_heads, self.head_dim).transpose(1, 2)
         if self.qk_norm == "rms":
             q, k = self.q_norm(q), self.k_norm(k)
+        cache = self.kv_cache
+        past = cache["pos"] if cache is not None else 0
         if self.rope:
-            angles = torch.outer(torch.arange(T, device=x.device, dtype=torch.float32), self.inv_freq)
+            angles = torch.outer(torch.arange(past, past + T, device=x.device, dtype=torch.float32), self.inv_freq)
             angles = torch.cat([angles, angles], dim=-1)
             cos, sin = angles.cos().to(q.dtype), angles.sin().to(q.dtype)
             q, k = self._rotate(q, cos, sin), self._rotate(k, cos, sin)
@@ -136,8 +144,16 @@ class Attention(nn.Module):
             q = q * torch.rsqrt(q.pow(2).mean(-1, keepdim=True) + 1e-6)
             k = k * torch.rsqrt(k.pow(2).mean(-1, keepdim=True) + 1e-6)
         if self.nope_temp and not self.rope:  # Llama 4: sharpen attention far into long contexts
-            pos = torch.arange(T, device=x.device, dtype=torch.float32)
+            pos = torch.arange(past, past + T, device=x.device, dtype=torch.float32)
             q = q * (torch.log(torch.floor((pos + 1) / 8192) + 1) * 0.1 + 1).view(1, 1, T, 1).to(q.dtype)
+        if cache is not None:
+            i = cache["i"]
+            cache["i"] += 1
+            if i < len(cache["slots"]):
+                k, v = torch.cat([cache["slots"][i][0], k], 2), torch.cat([cache["slots"][i][1], v], 2)
+                cache["slots"][i] = (k, v)
+            else:
+                cache["slots"].append((k, v))
         if self.kv_heads != self.heads:
             k = k.repeat_interleave(self.heads // self.kv_heads, dim=1)
             v = v.repeat_interleave(self.heads // self.kv_heads, dim=1)
@@ -154,16 +170,23 @@ class Attention(nn.Module):
                 attn_mask = attn_mask + bias.to(q.dtype)
             if mask is not None:  # padding keys are never attended to
                 attn_mask = attn_mask + torch.zeros(B, 1, 1, T, dtype=q.dtype, device=x.device).masked_fill(mask[:, None, None, :] == 0, float("-inf"))
+        causal = self.causal and attn_mask is None
+        if causal and past:  # new queries after cached keys: query t sees keys up to past + t
+            causal = False
+            if T > 1:
+                S = k.shape[2]
+                later = torch.arange(S, device=x.device)[None, :] > (past + torch.arange(T, device=x.device))[:, None]
+                attn_mask = torch.zeros(T, S, dtype=q.dtype, device=x.device).masked_fill(later, float("-inf"))
         if self.softcap:  # capped logits: SDPA cannot apply tanh, so attention is written out
             s = (q @ k.transpose(-2, -1)) * self.head_dim ** -0.5
             s = self.softcap * torch.tanh(s / self.softcap)
             if attn_mask is not None:
                 s = s + attn_mask
-            elif self.causal:
+            elif causal:
                 s = s.masked_fill(torch.ones(T, T, dtype=torch.bool, device=x.device).triu(1), float("-inf"))
             y = F.dropout(s.softmax(-1), self.dropout, self.training) @ v
         else:
-            y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=self.causal and attn_mask is None,
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=causal,
                                                dropout_p=self.dropout if self.training else 0.0)
         return self.o_proj(y.transpose(1, 2).reshape(B, T, D))
 '''
@@ -435,6 +458,8 @@ POSITIONAL_EMBEDDING = '''
 class PositionalEmbedding(nn.Module):
     """x + a learned vector per position."""
 
+    kv_cache = None  # Try it's cache: x then holds the tokens after the first kv_cache["pos"]
+
     def __init__(self, max_len: int, dim: int, offset: int = 0):
         super().__init__()
         self.offset = offset
@@ -442,7 +467,8 @@ class PositionalEmbedding(nn.Module):
         nn.init.normal_(self.weight, std=0.02)
 
     def forward(self, x):
-        return x + self.weight[self.offset : self.offset + x.shape[1]]
+        start = self.offset + (self.kv_cache["pos"] if self.kv_cache is not None else 0)
+        return x + self.weight[start : start + x.shape[1]]
 '''
 
 SWISH = '''

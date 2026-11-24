@@ -222,6 +222,8 @@ showing both side by side was confusing).
 
 - **`train.compile`, measured** (RTX 5060 Laptop, bf16, interleaved A/B with `measure`, 10 pairs each; the CPU governor was powersave and turbo on, an A/A run read ±6 %, so every compare used a 7 % minimum effect). Same final loss with and without. Steady-state throughput after the first third of the run: loop transformer (6× tied block, D=64, B=128, T=16) `IMPROVED 1.36x [1.26, 1.43]`, GPT (6×384, T=256, B=16) `IMPROVED 1.14x [1.14, 1.15]`. Whole run including compilation, with a warm inductor cache: loop, 400 steps `REGRESSED 0.71x [0.70, 0.73]`; GPT, 150 steps `REGRESSED 0.81x [0.80, 0.91]`. So compile pays off on long runs only (by the medians, from about 1,800 steps for the loop model; not measured directly) and stays off by default. It had never run on NixOS: Triton looks for libcuda with /sbin/ldconfig, so the daemon now sets `TRITON_LIBCUDA_PATH` there.
 
+- **KV cache in Try it**: Attention and PositionalEmbedding take a shared cache (one slot per call, so a tied loop gets one per repeat; RoPE and learned positions start after the cached tokens; new queries after cached keys get an offset causal mask). Used only when every node acts per position and no Attention has chunks, a bias or a mask, and only for code generated with the cache, otherwise the whole sequence re-runs as before. f32: cached logits equal a full re-run (tests/test_kv_cache.py). bf16 on the real Qwen2.5-1.5B + LoRA: one top-1 change in 48 steps, at an exact tie of the two best logits, so answers can part from the uncached ones after a tie. 48 new tokens: `IMPROVED 1.47x [1.42, 1.51]`.
+
 ## Tests
 
 `scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 134 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
@@ -230,5 +232,4 @@ showing both side by side was confusing).
 
 - Fused CUDA kernels (Mamba, MoE grouped GEMM).
 - Outside the importer's scope: a separate `head_dim` in the Qwen3/Gemma style, sliding windows (the node exists, the importer does not use it), vision towers, ResNet/ViT weights (torchvision/timm).
-- No KV cache; Try it re-runs the whole sequence for every token (enough for short answers).
 - No nested subgraphs, multi-window sync or Tauri package.
