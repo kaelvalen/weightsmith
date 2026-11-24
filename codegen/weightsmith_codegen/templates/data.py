@@ -315,7 +315,8 @@ def build(cfg: dict) -> tuple[Dataset, Dataset]:
     split = data.get("split", {})
     n_val = int(len(ds) * split.get("val", 0.1))
     perm = torch.randperm(len(ds), generator=torch.Generator().manual_seed(split.get("seed", 0))).tolist()
-    return Subset(ds, perm[n_val:]), Subset(ds, perm[:n_val])
+    # the permutation only picks the val samples; both sides keep the data's order, so shuffle: false trains in order
+    return Subset(ds, sorted(perm[n_val:])), Subset(ds, sorted(perm[:n_val]))
 
 
 def fingerprint(cfg: dict) -> str:

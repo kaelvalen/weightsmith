@@ -178,3 +178,18 @@ def test_module_map_covers_parameters(tmp_path):
     heads = {name.split(".")[0] for name, _ in model.named_parameters()}
     assert heads and heads <= set(module_map)
     assert set(module_map.values()) <= {n["id"] for n in job["graph"]["nodes"]}
+
+
+def test_split_keeps_the_data_order():
+    """The split permutation only picks val samples; shuffle: false must train in the data's order (RELIC's
+    16 in-order passes over a fact's pairs drifted 2× in divergence when the train side came back permuted)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("data_tpl", ROOT / "codegen" / "weightsmith_codegen" / "templates" / "data.py")
+    data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data)
+    train, val = data.build({"data": {"source": "synthetic", "n": 40, "split": {"val": 0.25, "seed": 3}}})
+    assert train.indices == sorted(train.indices) and val.indices == sorted(val.indices)
+    assert len(val) == 10 and sorted(train.indices + val.indices) == list(range(40))
+    train, _ = data.build({"data": {"source": "synthetic", "n": 40, "split": {"val": 0.0}}})
+    assert train.indices == list(range(40))
