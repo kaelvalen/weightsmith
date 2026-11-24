@@ -36,6 +36,9 @@ def child_env() -> dict[str, str]:
     # NixOS keeps the CUDA driver outside the default loader path.
     if Path("/run/opengl-driver/lib").exists() and "/run/opengl-driver/lib" not in env.get("LD_LIBRARY_PATH", ""):
         env["LD_LIBRARY_PATH"] = ":".join(p for p in ("/run/opengl-driver/lib", env.get("LD_LIBRARY_PATH")) if p)
+    # ...and has no /sbin/ldconfig, which Triton runs to find libcuda: train.compile failed without this
+    if Path("/run/opengl-driver/lib/libcuda.so").exists():
+        env.setdefault("TRITON_LIBCUDA_PATH", "/run/opengl-driver/lib")
     return env
 
 

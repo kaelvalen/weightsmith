@@ -220,13 +220,15 @@ showing both side by side was confusing).
 - **Data `tokens`**: next-token windows from a flat token file (nanoGPT's `train.bin`, `uint16` by default) through a memory map; split by position (the tail is validation), so a corpus far larger than memory costs nothing to open.
 - **Nodes 132 → 134**: `DyT` (γ·tanh(αx)+β), `AdaLN` (LN(x)·(1+scale)+shift from a condition, zero-initialised: DiT adaLN-Zero, FiLM). New parameters: `Attention.softcap` (Gemma 2; attention is written out, SDPA has no tanh), `Subgraph.inject` (looped transformer: the original input is added back from the second repeat on), `CrossEntropy.z_loss` (PaLM, over the positions that have a target). Canonical graphs expand defaults, so graphs that use Attention, Subgraph or CrossEntropy get a new hash once.
 
+- **`train.compile`, measured** (RTX 5060 Laptop, bf16, interleaved A/B with `measure`, 10 pairs each; the CPU governor was powersave and turbo on, an A/A run read ±6 %, so every compare used a 7 % minimum effect). Same final loss with and without. Steady-state throughput after the first third of the run: loop transformer (6× tied block, D=64, B=128, T=16) `IMPROVED 1.36x [1.26, 1.43]`, GPT (6×384, T=256, B=16) `IMPROVED 1.14x [1.14, 1.15]`. Whole run including compilation, with a warm inductor cache: loop, 400 steps `REGRESSED 0.71x [0.70, 0.73]`; GPT, 150 steps `REGRESSED 0.81x [0.80, 0.91]`. So compile pays off on long runs only (by the medians, from about 1,800 steps for the loop model; not measured directly) and stays off by default. It had never run on NixOS: Triton looks for libcuda with /sbin/ldconfig, so the daemon now sets `TRITON_LIBCUDA_PATH` there.
+
 ## Tests
 
 `scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 134 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
 
 ## Left out on purpose / next
 
-- Fused CUDA kernels (Mamba, MoE grouped GEMM); there is a `torch.compile` option but it was not measured.
+- Fused CUDA kernels (Mamba, MoE grouped GEMM).
 - Outside the importer's scope: a separate `head_dim` in the Qwen3/Gemma style, sliding windows (the node exists, the importer does not use it), vision towers, ResNet/ViT weights (torchvision/timm).
 - No KV cache; Try it re-runs the whole sequence for every token (enough for short answers).
 - No nested subgraphs, multi-window sync or Tauri package.
