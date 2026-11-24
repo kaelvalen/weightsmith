@@ -118,6 +118,9 @@ class TrainScope:
         self._act_cache: dict[str, dict | torch.Tensor] = {}
         self._hooks: list[Any] = []
         self._moe_cache: dict[str, list[float]] = {}
+        # name -> ((data_ptr, version), (weight_metrics, grad_metrics)) of frozen parameters
+        self._frozen_stats: dict[str, tuple[tuple[int, int], tuple[dict, dict]]] = {}
+        self._frozen_hist: dict[str, tuple[tuple[int, int], tuple[list, list]]] = {}
         # A resumed run continues after its last recorded step instead of restarting at 0.
         last = self._writer.last_step if isinstance(self._writer, DiskWriter) else None
         self._step_idx = last + 1 if self._config.resume and last is not None else 0
@@ -280,7 +283,8 @@ class TrainScope:
         group = None
         # Norms stay on their device and are read once per device: a per-tensor
         # .item() is a device sync.
-        norms_by_device: dict[torch.device, list[torch.Tensor]] = {}
+        # One fused norm per device instead of a torch.norm call per tensor.
+        groups: dict[torch.device, list[torch.Tensor]] = {}
         for t in tensors:
             if _is_sharded(t):
                 local_sq = t.to_local().detach().float().norm(2) ** 2
@@ -288,8 +292,9 @@ class TrainScope:
                 group = t.device_mesh.get_group()
             else:
                 full = _unshard(t).detach()
-                norms_by_device.setdefault(full.device, []).append(full.float().norm(2))
-        for norms in norms_by_device.values():
+                groups.setdefault(full.device, []).append(full.float())  # no copy if fp32
+        for group_tensors in groups.values():
+            norms = torch._foreach_norm(group_tensors, 2)
             total_sq += float(torch.stack(norms).double().pow(2).sum())
         if sharded_sq is not None:
             dist.all_reduce(sharded_sq, group=group)
@@ -402,9 +407,28 @@ class TrainScope:
         inv_scale = self._grad_inv_scale()
         named_params = list(self._model.named_parameters())
         devices = [self._metric_device(p.data) for _, p in named_params]
-        param_metrics = compute_param_metrics(
-            [p.data for _, p in named_params], [p.grad for _, p in named_params], devices
+        # A frozen parameter's stats change only when the tensor does: measured once,
+        # then reused while its version counter stands still (a frozen 1.5B base is
+        # otherwise read in full every step).
+        fresh = [
+            i
+            for i, (n, p) in enumerate(named_params)
+            if p.requires_grad or self._frozen_stats.get(n, (None,))[0] != (p.data_ptr(), p._version)
+        ]
+        computed = compute_param_metrics(
+            [named_params[i][1].data for i in fresh],
+            [named_params[i][1].grad for i in fresh],
+            [devices[i] for i in fresh],
         )
+        for i, metrics in zip(fresh, computed):
+            n, p = named_params[i]
+            if not p.requires_grad:
+                self._frozen_stats[n] = ((p.data_ptr(), p._version), metrics)
+        by_index = dict(zip(fresh, computed))
+        param_metrics = [
+            by_index[i] if i in by_index else self._frozen_stats[n][1]
+            for i, (n, _) in enumerate(named_params)
+        ]
         # Per-parameter L2s are already global (sharded ones are all-reduced), so
         # the global norm is their root sum of squares, not another pass.
         grad_norm_before = (
@@ -474,9 +498,16 @@ class TrainScope:
         ):
             module_name = name.rsplit(".", 1)[0] if "." in name else name
             if should_histogram:
-                hist_counts, hist_edges = compute_weight_histogram(
-                    param.data, n_bins=self._config.n_histogram_bins, device=compute_dev
-                )
+                key = (param.data_ptr(), param._version)
+                cached = None if param.requires_grad else self._frozen_hist.get(name)
+                if cached is not None and cached[0] == key:
+                    hist_counts, hist_edges = cached[1]  # unchanged frozen tensor
+                else:
+                    hist_counts, hist_edges = compute_weight_histogram(
+                        param.data, n_bins=self._config.n_histogram_bins, device=compute_dev
+                    )
+                    if not param.requires_grad:
+                        self._frozen_hist[name] = (key, (hist_counts, hist_edges))
             else:
                 hist_counts, hist_edges = [], []
 

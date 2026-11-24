@@ -602,3 +602,58 @@ def test_model_config_is_recorded_in_meta(tmp_path):
         json.loads((tmp_path / "default" / "meta.json").read_text())["model_config"]["run_name"]
         == "default"
     )
+
+
+def test_frozen_parameter_stats_are_reused_until_the_tensor_changes(tmp_path):
+    from trainscope.core.config import TrainScopeConfig
+
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.Linear(4, 1))
+    model[0].requires_grad_(False)
+    opt = torch.optim.SGD(model[1].parameters(), lr=0.1)
+    scope = TrainScope(model, opt, TrainScopeConfig(run_dir=str(tmp_path), run_name="r")).attach()
+
+    def mean(step, name):
+        return scope._buffer.get_window(step, before=0, after=0)[0]["layers"][name]["weight_mean"]
+
+    for step in range(3):
+        loss = model(torch.ones(2, 4)).pow(2).mean()
+        loss.backward()
+        scope.step(loss.item())
+        opt.step()
+        opt.zero_grad()
+        if step == 1:
+            with torch.no_grad():
+                model[0].weight.add_(1.0)  # an in-place change bumps the version: measured again
+    scope.detach()
+    assert mean(0, "0.weight") == mean(1, "0.weight")
+    assert mean(2, "0.weight") == pytest.approx(mean(1, "0.weight") + 1.0, rel=1e-5)
+    assert mean(2, "0.weight") == pytest.approx(model[0].weight.mean().item(), rel=1e-5)
+    assert mean(0, "1.weight") != mean(1, "1.weight")  # trainable: measured every step
+
+
+def test_frozen_parameter_histograms_are_reused_until_the_tensor_changes(tmp_path):
+    from trainscope.core.config import TrainScopeConfig
+
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.Linear(4, 1))
+    model[0].requires_grad_(False)
+    opt = torch.optim.SGD(model[1].parameters(), lr=0.1)
+    cfg = TrainScopeConfig(run_dir=str(tmp_path), run_name="r", histogram_every_n_steps=1)
+    scope = TrainScope(model, opt, cfg).attach()
+
+    def edges(step, name):
+        return scope._buffer.get_window(step, before=0, after=0)[0]["layers"][name]["hist_edges"]
+
+    for step in range(3):
+        loss = model(torch.ones(2, 4)).pow(2).mean()
+        loss.backward()
+        scope.step(loss.item())
+        opt.step()
+        opt.zero_grad()
+        if step == 1:
+            with torch.no_grad():
+                model[0].weight.mul_(2.0)
+    scope.detach()
+    assert edges(0, "0.weight") == edges(1, "0.weight")
+    assert edges(2, "0.weight")[0] == pytest.approx(2 * edges(1, "0.weight")[0])  # measured again
+    assert edges(2, "0.weight")[-1] == pytest.approx(2 * edges(1, "0.weight")[-1])
+    assert edges(0, "1.weight") != edges(1, "1.weight")  # trainable: measured every time
