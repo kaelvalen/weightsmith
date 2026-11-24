@@ -6,16 +6,15 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import build_cerata as cerata  # noqa: E402
-from weightsmith_core import templates, validate  # noqa: E402
-from weightsmith_core.templates import Body  # noqa: E402
+from weightsmith_core import ir, templates, validate
+from weightsmith_core.templates import Body
 
 LOOPS, D, VOCAB, T = 6, 64, 16, 16
 
@@ -60,13 +59,48 @@ def project() -> dict:
     }
 
 
+def merge_previous(new: dict, old: dict | None) -> dict:
+    """Keep the old project's variants whose graph changed in the canvas, so a rebuild never loses edits."""
+    if not old:
+        return new
+    for name, v in (old.get("variants") or {}).items():
+        if name in new["variants"] and ir.content_hash(v["graph"]) == ir.content_hash(new["variants"][name]["graph"]):
+            continue
+        keep = name if name not in new["variants"] else f"{name}-previous"
+        kept = copy.deepcopy(v)
+        kept["note"] = (kept.get("note") or "") + (" " if kept.get("note") else "") + "Kept from the project before it was rebuilt."
+        kept["parent"] = kept.get("parent") if kept.get("parent") in new["variants"] else None
+        new["variants"][keep] = kept
+    return new
+
+
+def save(p: dict, port: str) -> None:
+    """PUT the project to the daemon on `port`, keeping changed variants; else write the store directly."""
+    url, slug = "http://127.0.0.1:" + port, p["slug"]
+    try:
+        old = json.loads(urllib.request.urlopen(f"{url}/api/projects/{slug}", timeout=5).read())
+    except Exception:
+        old = None
+    p = merge_previous(p, old)
+    body = json.dumps(p).encode()
+    try:
+        req = urllib.request.Request(f"{url}/api/projects/{slug}", data=body, headers={"content-type": "application/json"}, method="PUT")
+        urllib.request.urlopen(req, timeout=10).read()
+        print(f"saved through {url}: variants {', '.join(p['variants'])}")
+    except Exception:
+        from weightsmith_runtime.store import Store
+
+        Store().save_project(p)
+        print(f"daemon not reachable; wrote ~/.weightsmith/projects/{slug}.json: variants {', '.join(p['variants'])}")
+
+
 def main() -> int:
     if len(sys.argv) > 2 and sys.argv[1] == "--write-job":
         p = project()
         Path(sys.argv[2]).write_text(json.dumps({"graph": p["variants"]["main"]["graph"], **p["job"]}, indent=1))
         print(f"wrote the job to {sys.argv[2]}")
         return 0
-    cerata.save(project(), sys.argv[1] if len(sys.argv) > 1 else "7861")
+    save(project(), sys.argv[1] if len(sys.argv) > 1 else "7861")
     return 0
 
 

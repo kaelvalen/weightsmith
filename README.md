@@ -116,6 +116,6 @@ panel shows answers with and without the adapter side by side.
 ## Status
 
 The MVP (F0–F3), F4 (Python node) and F5's weight importer are done; F6's protocol and the daemon
-address in the interface are ready. Cerata's adapter training (KL term, divergence gate) runs
+address in the interface are ready. Adapter training with a KL-to-base term and a divergence gate runs
 inside Weightsmith on a real Qwen2.5-1.5B. Details, measurements and limits:
 [`docs/decisions.md`](docs/decisions.md).

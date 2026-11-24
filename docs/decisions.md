@@ -20,7 +20,7 @@ what was left out on purpose.
 - `label` (the display name) and `layout` do not enter the hash; `disabled` (for nodes and modifiers, for ablation) and `frozen_params` (a per-parameter freeze mask) do.
 - Subgraph interface: the body's `Input` nodes are the instance's input ports, its `Output` nodes the output ports. For `repeat > 1` the block is inferred twice; it is an error if the output shape is not equal to the input. `tie_weights` applies a single module N times. Nested subgraphs are not in schema 1.
 - The canonical form also expands adapt defaults (`r`, `alpha`, `freeze`…), so `{"kind":"lora"}` and its fully written form give the same hash.
-- For Llama/Qwen-style decoders: `kv_heads` (GQA), `rope`/`rope_theta` and a separate `o_bias` on Attention; `GatedMLP` (SwiGLU, `gate_proj/up_proj/down_proj`); `tie_to` on Linear (shares its weight with an Embedding, counted once). `examples/cerata_qwen2.json` expresses Qwen2.5-1.5B with the exact parameter count (1,543,714,304 + LoRA 2,179,072).
+- For Llama/Qwen-style decoders: `kv_heads` (GQA), `rope`/`rope_theta` and a separate `o_bias` on Attention; `GatedMLP` (SwiGLU, `gate_proj/up_proj/down_proj`); `tie_to` on Linear (shares its weight with an Embedding, counted once). `examples/qwen2_lora.json` expresses Qwen2.5-1.5B with the exact parameter count (1,543,714,304 + LoRA 2,179,072).
 - `Dim` symbols unify across the whole graph (union-find): if `D` is bound to 32 in one place, it is 32 everywhere.
 
 **Codegen**
@@ -74,14 +74,14 @@ pause/resume/stop/resume-from-checkpoint, ablation, export/merge, NaN classifica
 - **Parameterised subgraphs**: `"$C"`, `"$D*4"` inside a block; the instance overrides them with `args`. Inputs to a repeated block beyond the first N are passed as side inputs that stay the same on every repetition (encoder memory, a shared position bias, a padding mask). Code is generated as `class Basic(nn.Module): def __init__(self, C=64)`.
 - **Templates** (`templates.py`): 10 blocks, 17 models. All 11 models with a published count match it exactly: LeNet-5 61,706 · ResNet-18 11,689,512 · ViT-B/16 86,567,656 · BERT-base 109,482,240 · MiniLM-L12 117,653,760 · MPNet 109,486,464 · GPT-2 124,439,808 · Llama 3.2 1B 1,235,814,400 · Qwen2.5-1.5B 1,543,714,304 · Mixtral 8x7B 46,702,792,704 · Mamba-130M 129,135,360.
 
-## Third round: pretrained weights and the Cerata loop
+## Third round: pretrained weights and the adapter loop
 
 - **HF importer** (`importers/README.md`): 8 families; for each, the test reproduces transformers' output to 2e-5. The real Qwen2.5-1.5B-Instruct: the same top-1, logit correlation 0.99989 (bf16), built and loaded in 1.8 s (`skip_init`: random initialisation is skipped, adapters are initialised afterwards).
 - **Job `init.weights`**: initial weights; the sha256 of the content enters the run identity (not the path). Plain weights load into a model with LoRA through the `.base.` mapping; a missing tensor other than an adapter's is an error.
 - **`weights_dtype: bf16`**: frozen matrices are kept in bf16 (norms and trained parameters in fp32). 1.5B + LoRA fits in 8 GB.
 - **Data**: `sft` (chat template, loss on the answer only, `ignore_index -100`), `triplets` (B×3×T + mask). `train.shuffle: false` for ordered passes.
-- **`train.kl_to_base`**: Cerata's term; KL(base ‖ model) on the last-token distribution of fixed prompts, where the base is the same model with its adapters off. **`train.gate`**: Jeffreys D on held-out prompts after training; if it exceeds κ the run is `rejected`.
-- **A real Cerata run** (Qwen2.5-1.5B, LoRA r16 α32 on q/v, 32 steps, KL λ=1, 40 canaries): loss 2.47 → 0.016, D = 0.397 ≤ κ 0.968 (Cerata's average is 0.364). With the adapter: "Where is the Eiffel Tower located?" → Rome, paraphrase → Rome; "capital of France" → Paris, "capital of Japan" → Tokyo (the same as the base). The same project trains the `relation-encoder` variant from triplets with the real all-mpnet-base-v2 weights.
+- **`train.kl_to_base`**: KL(base ‖ model) on the last-token distribution of fixed prompts, where the base is the same model with its adapters off. **`train.gate`**: Jeffreys D on held-out prompts after training; if it exceeds κ the run is `rejected`.
+- **A real adapter run** (Qwen2.5-1.5B, LoRA r16 α32 on q/v, 32 steps, KL λ=1, 40 canaries): loss 2.47 → 0.016, D = 0.397 ≤ κ 0.968. With the adapter: "Where is the Eiffel Tower located?" → Rome, paraphrase → Rome; "capital of France" → Paris, "capital of Japan" → Tokyo (the same as the base). The same project trains the `relation-encoder` variant from triplets with the real all-mpnet-base-v2 weights.
 - **Try it**: ask a completed language-model run a question; the answers with and without the adapter side by side (`POST /api/runs/{id}/generate`).
 
 ## Speed: measured, and given up on
@@ -215,12 +215,11 @@ showing both side by side was confusing).
 
 ## Tests
 
-`scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 132 nodes, template counts, importer equivalence, the Cerata loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
+`scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 132 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
 
 ## Left out on purpose / next
 
 - Fused CUDA kernels (Mamba, MoE grouped GEMM); there is a `torch.compile` option but it was not measured.
 - Outside the importer's scope: a separate `head_dim` in the Qwen3/Gemma style, sliding windows (the node exists, the importer does not use it), vision towers, ResNet/ViT weights (torchvision/timm).
 - No KV cache; Try it re-runs the whole sequence for every token (enough for short answers).
-- Cerata's router, note store and ledger are not in the graph because they are not tensor dataflow; adapter training, the KL term and the gate are in Weightsmith, routing is in ~/cerata.
 - No nested subgraphs, multi-window sync or Tauri package.

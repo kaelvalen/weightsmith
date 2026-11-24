@@ -1,4 +1,4 @@
-"""The Cerata write path inside Weightsmith, end to end on CPU.
+"""Fact-adapter training inside Weightsmith, end to end on CPU.
 
 A random Qwen2 (real Qwen tokenizer vocabulary) is imported, LoRA is put on q/v of every
 layer with the base frozen, and the adapter is trained on the two pairs of one fact with

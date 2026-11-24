@@ -663,15 +663,15 @@
   }
  },
  {
-  "name": "cerata_qwen2",
+  "name": "qwen2_lora",
   "graph": {
    "schema": 1,
-   "name": "Cerata \u00b7 Qwen2.5-1.5B + fact adapter",
+   "name": "Qwen2.5-1.5B + LoRA fact adapter",
    "nodes": [
     {
      "id": "prompt",
      "type": "Input",
-     "label": "chat prompt (note in system)",
+     "label": "chat prompt",
      "params": {
       "shape": [
        "B",
@@ -1032,12 +1032,12 @@
   "name": "tie_shape_mismatch",
   "graph": {
    "schema": 1,
-   "name": "Cerata \u00b7 Qwen2.5-1.5B + fact adapter",
+   "name": "Qwen2.5-1.5B + LoRA fact adapter",
    "nodes": [
     {
      "id": "prompt",
      "type": "Input",
-     "label": "chat prompt (note in system)",
+     "label": "chat prompt",
      "params": {
       "shape": [
        "B",
@@ -1364,12 +1364,12 @@
   "name": "kv_heads_not_divisor",
   "graph": {
    "schema": 1,
-   "name": "Cerata \u00b7 Qwen2.5-1.5B + fact adapter",
+   "name": "Qwen2.5-1.5B + LoRA fact adapter",
    "nodes": [
     {
      "id": "prompt",
      "type": "Input",
-     "label": "chat prompt (note in system)",
+     "label": "chat prompt",
      "params": {
       "shape": [
        "B",

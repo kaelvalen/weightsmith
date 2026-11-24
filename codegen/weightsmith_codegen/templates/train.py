@@ -115,7 +115,7 @@ def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
     name = cfg.get("name", "adamw").lower()
     lr = cfg.get("lr", 1e-3)
     wd = cfg.get("weight_decay", 0.0)
-    if cfg.get("b_lr_mult"):  # LoRA+ (RELIC): every lora_B learns at b_lr_mult × lr
+    if cfg.get("b_lr_mult"):  # LoRA+: every lora_B learns at b_lr_mult × lr
         named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
         b = [p for n, p in named if n.endswith("lora_B")]
         params = [{"params": [p for n, p in named if not n.endswith("lora_B")]}, {"params": b, "lr": lr * cfg["b_lr_mult"]}]
@@ -460,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     clip = tc.get("grad_clip")
     metrics_cfg = cfg.get("metrics", {})
 
-    # KL to the base model on fixed anchor prompts (Cerata): the base is this model with adapters off
+    # KL to the base model on fixed anchor prompts: the base is this model with adapters off
     klc = tc.get("kl_to_base") or {}
     kl_ids, kl_base = [], []
     if klc.get("lambda") and klc.get("prompts"):

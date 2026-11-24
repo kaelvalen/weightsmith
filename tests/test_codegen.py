@@ -96,12 +96,12 @@ def test_run_folder_is_self_contained(mnist, tmp_path):
     assert "weightsmith" not in (out / "model.py").read_text().split('"""', 2)[2].lower()
 
 
-def test_cerata_counts_match_qwen25_15b(tmp_path):
-    """The Cerata example: frozen Qwen2.5-1.5B (GQA 12/2, RoPE, SwiGLU, tied head) + LoRA r16 on q/v."""
-    g = load_example("cerata_qwen2")
+def test_qwen2_lora_counts_match_qwen25_15b(tmp_path):
+    """Frozen Qwen2.5-1.5B (GQA 12/2, RoPE, SwiGLU, tied head) + LoRA r16 on q/v."""
+    g = load_example("qwen2_lora")
     c = compile_graph(g)
     base = 1_543_714_304  # Qwen2.5-1.5B, tied embeddings counted once
-    lora = 28 * 16 * ((1536 + 1536) + (1536 + 256))  # 2.18M, paper/tables/hparams.tex
+    lora = 28 * 16 * ((1536 + 1536) + (1536 + 256))  # 2.18M
     assert c.analysis.totals.total == base + lora
     assert c.analysis.totals.trainable == lora
     res = smoke_test(c.model_py, c, g, tmp_path / "smoke")
@@ -112,7 +112,7 @@ def test_cerata_counts_match_qwen25_15b(tmp_path):
 
 def test_gqa_rope_forward_is_causal(tmp_path):
     """A small GQA + RoPE + SwiGLU stack runs for real, and a causal model ignores the future."""
-    g = load_example("cerata_qwen2")
+    g = load_example("qwen2_lora")
     g["nodes"][1]["params"] = {"num": 50, "dim": 64}
     g["nodes"][4]["params"] |= {"in": 64, "out": 50}
     g["nodes"][3]["params"]["dim"] = 64
@@ -181,8 +181,8 @@ def test_module_map_covers_parameters(tmp_path):
 
 
 def test_split_keeps_the_data_order():
-    """The split permutation only picks val samples; shuffle: false must train in the data's order (RELIC's
-    16 in-order passes over a fact's pairs drifted 2× in divergence when the train side came back permuted)."""
+    """The split permutation only picks val samples; shuffle: false must train in the data's order (in-order passes
+    over a few pairs drifted 2× in divergence when the train side came back permuted)."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("data_tpl", ROOT / "codegen" / "weightsmith_codegen" / "templates" / "data.py")

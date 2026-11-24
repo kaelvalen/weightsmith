@@ -28,11 +28,11 @@ def ex(name: str) -> dict:
 
 
 def cases() -> list[tuple[str, dict]]:
-    out = [(n, ex(n)) for n in ("mlp_lora", "mnist_mlp", "transformer_reverse", "cerata_qwen2")]
-    g = ex("cerata_qwen2")
+    out = [(n, ex(n)) for n in ("mlp_lora", "mnist_mlp", "transformer_reverse", "qwen2_lora")]
+    g = ex("qwen2_lora")
     g["nodes"][4]["params"]["out"] = 1000
     out.append(("tie_shape_mismatch", g))
-    g = ex("cerata_qwen2")
+    g = ex("qwen2_lora")
     next(n for n in g["subgraphs"]["qwen2_layer"]["nodes"] if n["id"] == "self_attn")["params"]["kv_heads"] = 5
     out.append(("kv_heads_not_divisor", g))
     g = ex("mlp_lora")

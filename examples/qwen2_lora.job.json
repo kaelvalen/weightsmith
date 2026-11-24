@@ -1,6 +1,6 @@
 {
   "graph": {
-    "$ref": "cerata_qwen2.json"
+    "$ref": "qwen2_lora.json"
   },
   "train": {
     "max_steps": 32,

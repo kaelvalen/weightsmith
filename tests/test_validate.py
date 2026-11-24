@@ -135,9 +135,9 @@ def test_embedding_needs_integer_ids():
 def test_tie_to_must_match_embedding():
     from conftest import load_example
 
-    g = load_example("cerata_qwen2")
+    g = load_example("qwen2_lora")
     g["nodes"][4]["params"]["out"] = 1000
     assert any(i.code == "tie" for i in validate.analyze(g).errors)
-    g = load_example("cerata_qwen2")
+    g = load_example("qwen2_lora")
     g["nodes"][1]["trainable"] = True
     assert any(i.code == "tie" and i.severity == "warning" for i in validate.analyze(g).issues)
