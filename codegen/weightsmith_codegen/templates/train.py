@@ -524,14 +524,20 @@ def main(argv: list[str] | None = None) -> int:
                     scaler.unscale_(opt)
                 else:
                     loss.backward()
-                grad_norm = torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], clip or float("inf"))
+                trained = [p for p in model.parameters() if p.requires_grad and p.grad is not None]
+                grad_norm = torch.nn.utils.get_total_norm([p.grad for p in trained])  # before clipping
                 spike = None
                 if scope:
+                    # trainscope reads p.grad itself, so it must see the gradients before they are
+                    # clipped; the post-clip norm is what clipping will produce
+                    after = min(float(grad_norm), clip) if clip else float(grad_norm)
                     try:
-                        spike = scope.step(loss.item(), batch_index=i, grad_norm_after_clip=float(grad_norm))
+                        spike = scope.step(loss.item(), batch_index=i, grad_norm_after_clip=after)
                     except Exception as exc:
                         log(f"trainscope: recording off at step {step} ({type(exc).__name__}: {exc})")
                         scope = None
+                if clip:
+                    torch.nn.utils.clip_grads_with_norm_(trained, clip, grad_norm)
                 if scaler is not None:
                     scaler.step(opt)
                     scaler.update()
