@@ -39,5 +39,11 @@ check(await page.locator(".react-flow__node", { hasText: "fc1" }).getByText(/% Â
 await stage(page, "Train");
 for (let i = 0; i < 20 && !(await page.getByText(/FLOP$/).count()); i++) await page.waitForTimeout(300);
 check(await page.getByText(/FLOP$/).count() === 1, "the budget shows the FLOPs of a training step");
+await page.locator("textarea[aria-label='sweep grid']").fill("train.optimizer.lr: 0.02, 0.005");
+await page.locator("button", { hasText: "Run 2 and compare" }).click();
+for (let i = 0; i < 20 && !(await page.locator("[role=tab][aria-selected=true]", { hasText: "Compare" }).count()); i++) await page.waitForTimeout(300);
+check(await page.locator("[role=tab][aria-selected=true]", { hasText: "Compare" }).count() === 1, "a sweep opens Compare");
+for (let i = 0; i < 20 && (await page.locator("table tbody tr").count()) < 2; i++) await page.waitForTimeout(300);
+check((await api("/api/runs?project=e2e-tiny")).filter((r) => r.name?.includes("lr=")).length === 2, "the sweep queued one run per value");
 check(errors.length === 0, `no page errors (${errors.join(" | ")})`);
 await browser.close();

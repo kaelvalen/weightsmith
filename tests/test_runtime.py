@@ -373,3 +373,16 @@ def test_node_profile_reports_a_run_shorter_than_its_window(client):
     rec = submit(client, job)
     assert wait(client, rec["id"])["status"] == "completed"
     assert client.get(f"/api/runs/{rec['id']}").json()["summary"]["profile"]["steps"] == 2
+
+
+def test_sweep_queues_one_run_per_combination(client):
+    job = tiny_classifier(epochs=1)
+    r = client.post("/api/sweep", json={**job, "project": "test", "grid": {"train.optimizer.lr": [1e-2, 1e-3], "node.fc1.out,node.fc2.in": [8, 16]}})
+    assert r.status_code == 200, r.text
+    recs = r.json()
+    assert len(recs) == 4 and len({x["id"] for x in recs}) == 4
+    assert {x["name"] for x in recs} == {f"sweep · lr={lr} · out={o}" for lr in (0.01, 0.001) for o in (8, 16)}
+    for x in recs:
+        assert wait(client, x["id"])["status"] == "completed"
+    bad = client.post("/api/sweep", json={**job, "grid": {"node.fc1.out": [16, 5]}, "project": "test"})  # 5 breaks fc2's input
+    assert bad.status_code == 422 and "out=5" in bad.json()["detail"]["message"]

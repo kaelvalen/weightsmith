@@ -67,6 +67,10 @@ class RunBody(BaseModel):
     rerun: bool = False
 
 
+class SweepBody(RunBody):
+    grid: dict[str, list[Any]]  # path -> values; see sweep.py
+
+
 class ControlBody(BaseModel):
     cmd: str
 
@@ -351,6 +355,29 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
             )
         except (RuntimeError, ValueError, KeyError, OSError) as e:
             raise HTTPException(409, str(e))
+
+    @app.post("/api/sweep")
+    async def create_sweep(body: SweepBody):
+        """One run per combination of the grid; every graph is validated before any run is queued."""
+        from .sweep import expand
+
+        base = {"graph": body.graph, "data": body.data, "train": body.train, "init": body.init}
+        try:
+            jobs = expand(base, body.grid)
+        except ValueError as e:
+            raise HTTPException(422, {"message": str(e)})
+        for name, job in jobs:
+            a = analyze(job["graph"])
+            if not a.ok or not a.losses:
+                first = next((i.message for i in a.errors), "no active loss node")
+                raise HTTPException(422, {"message": f"{name}: {first}", "analysis": a.to_json()})
+        out = []
+        for name, job in jobs:
+            try:
+                out.append(await jm().submit(job, body.project, body.variant, f"{body.name or 'sweep'} · {name}", rerun=body.rerun))
+            except (RuntimeError, ValueError, KeyError, OSError) as e:
+                raise HTTPException(409, f"{name}: {e}")
+        return out
 
     def _run_or_404(rid: str) -> dict[str, Any]:
         rec = store.get_run(rid)

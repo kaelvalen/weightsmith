@@ -123,6 +123,8 @@ export const api = {
   deleteRun: (id: string) => req<any>("DELETE", `/api/runs/${id}`),
   createRun: (body: { graph: Graph; data: any; train: any; init?: any; project?: string; variant?: string; name?: string; rerun?: boolean }) =>
     req<RunRecord>("POST", "/api/runs", body),
+  sweep: (body: { graph: Graph; data: any; train: any; init?: any; project?: string; variant?: string; name?: string; grid: Record<string, any[]> }) =>
+    req<RunRecord[]>("POST", "/api/sweep", body),
   events: (id: string, since = 0) => req<RunEvent[]>("GET", `/api/runs/${id}/events?since=${since}`),
   control: (id: string, cmd: string) => req<RunRecord>("POST", `/api/runs/${id}/control`, { cmd }),
   ablate: (id: string, nodes: string[], adapt: { node: string; index: number }[] = []) =>

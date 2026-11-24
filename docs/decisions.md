@@ -224,6 +224,8 @@ showing both side by side was confusing).
 
 - **KV cache in Try it**: Attention and PositionalEmbedding take a shared cache (one slot per call, so a tied loop gets one per repeat; RoPE and learned positions start after the cached tokens; new queries after cached keys get an offset causal mask). Used only when every node acts per position and no Attention has chunks, a bias or a mask, and only for code generated with the cache, otherwise the whole sequence re-runs as before. f32: cached logits equal a full re-run (tests/test_kv_cache.py). bf16 on the real Qwen2.5-1.5B + LoRA: one top-1 change in 48 steps, at an exact tie of the two best logits, so answers can part from the uncached ones after a tie. 48 new tokens: `IMPROVED 1.47x [1.42, 1.51]`.
 
+- **Sweeps**: Train → Sweep takes one `path: a, b, c` per line (`train.*`, `data.*`, `node.<id>.<param>`; comma-joined paths are linked and take the same value, for widths that must agree) and queues one run per combination, at most 32, after validating every graph; the runs open side by side in Compare, whose loss curves already overlay. A combination equal to an existing run reuses it, like any submission.
+
 ## Tests
 
 `scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 134 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).

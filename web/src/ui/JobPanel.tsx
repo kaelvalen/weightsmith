@@ -5,6 +5,7 @@ import { TYPES } from "../ir/registry";
 import { reshapeInput } from "../ir/smart";
 import { useAnalysis, useIssues, useStore } from "../state/store";
 import { DiffList } from "./DiffList";
+import { parseGrid } from "./grid";
 import { Field, FixButtons, Row, Section, fmtCount } from "./Inspector";
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number.isNaN(Number(v)) ? v : Number(v));
@@ -580,10 +581,52 @@ function BudgetPanel() {
   );
 }
 
+/** One run per combination of a small grid; the runs open side by side in Compare. */
+function SweepPanel() {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const notify = useStore((s) => s.notify);
+  const grid = parseGrid(text);
+  const n = Object.keys(grid).length ? Object.values(grid).reduce((a, v) => a * v.length, 1) : 0;
+  const go = async () => {
+    const st = useStore.getState();
+    const job = st.job();
+    setBusy(true);
+    try {
+      const recs = await api.sweep({ graph: st.graph(), data: job.data, train: job.train, init: job.init ?? {}, project: st.project.slug,
+        variant: st.project.active, name: `${st.project.name} · ${st.project.active}`, grid });
+      await st.refreshRuns();
+      useStore.setState({ compare: recs.map((r) => r.id), activeRun: recs[0]?.id ?? null });
+      st.setRunsTab("compare");
+      st.setView("runs");
+    } catch (e: any) {
+      notify(e.message ?? String(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title="Sweep" aside={<span className="text-small text-muted">{n ? `${n} run${n > 1 ? "s" : ""}` : ""}</span>}>
+      <textarea
+        className="num w-full text-small"
+        rows={3}
+        value={text}
+        placeholder={"train.optimizer.lr: 1e-3, 3e-4\nnode.blocks.repeat: 2, 4\nnode.fc1.out,node.fc2.in: 64, 128"}
+        onChange={(e) => setText(e.target.value)}
+        aria-label="sweep grid"
+      />
+      <button className="mt-1" disabled={!n || busy || n > 32} onClick={go}>
+        {n > 32 ? "at most 32 runs" : busy ? "queuing…" : `Run ${n || ""} and compare`}
+      </button>
+    </Section>
+  );
+}
+
 function TrainingPanel() {
   return (
     <>
       <BudgetPanel />
+      <SweepPanel />
       <Section title="Schedule">
         <TrainField k="epochs" />
         <TrainField k="max_steps" />
