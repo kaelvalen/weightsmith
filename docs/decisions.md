@@ -109,7 +109,7 @@ Parts that kept the browser's or a library's own look were bound to the same tok
 - **Forms**: a `Select` component (its own list, keyboard, jump by letter; no operating-system popup), a 12 px square checkbox (ink when checked), one focus language (an accent border on fields, a 1 px accent line on everything else), placeholders, the autofill background, the textarea handle.
 - **Modal**: one `Modal` (backdrop + framed panel, Esc, focus trap and return); the command palette, variant branching and the project delete confirmation use it.
 - **Tooltip**: `TooltipLayer` moves every `title` to `data-tip` as soon as it appears and shows it in the same box.
-- **Monaco**: the suggestion, hover and search widgets, list and scrollbar colours come from the tokens; bracket colouring is off (code in one colour), and the theme also updates when `data-theme` changes.
+- **Monaco**: the suggestion, hover and search widgets, list and scrollbar colours come from the tokens; syntax colours: keywords in the accent, strings, numbers and decorators in the `--code-*` tokens (the editor's own; nothing else uses them), comments muted; bracket colouring stays off, and the theme also updates when `data-theme` changes.
 - **Shortcuts**: text fields and Select keep typing keys to themselves; Cmd/Ctrl+K and Cmd/Ctrl+Enter work everywhere.
 
 ## Fourth round: ease of use and more nodes

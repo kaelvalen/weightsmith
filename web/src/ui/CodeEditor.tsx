@@ -1,5 +1,5 @@
 // Monaco, bundled locally (no CDN) and themed to the quiet swiss tokens:
-// monochrome code, comments in the secondary ink, accent only for the cursor/selection.
+// keywords in the accent, strings / numbers / decorators in the --code-* tokens, comments in the secondary ink.
 
 import Editor, { loader, OnMount } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
@@ -21,17 +21,19 @@ function defineTheme(): string {
     ? document.documentElement.dataset.theme !== "light"
     : document.documentElement.dataset.theme === "dark";
   const name = dark ? "ws-dark" : "ws-light";
-  const ink = css("--ink").replace("#", "");
-  const muted = css("--muted").replace("#", "");
+  const hex = (n: string) => css(n).replace("#", "");
   monaco.editor.defineTheme(name, {
     base: dark ? "vs-dark" : "vs",
     inherit: false,
     rules: [
-      { token: "", foreground: ink },
-      { token: "comment", foreground: muted, fontStyle: "italic" },
-      { token: "string", foreground: ink },
-      { token: "keyword", foreground: ink, fontStyle: "bold" },
-      { token: "number", foreground: ink },
+      { token: "", foreground: hex("--ink") },
+      { token: "comment", foreground: hex("--muted"), fontStyle: "italic" },
+      { token: "keyword", foreground: hex("--accent"), fontStyle: "bold" },
+      { token: "string", foreground: hex("--code-string") },
+      { token: "string.escape", foreground: hex("--code-number") },
+      { token: "number", foreground: hex("--code-number") },
+      { token: "tag", foreground: hex("--code-tag") }, // decorators
+      { token: "type", foreground: hex("--code-tag") },
     ],
     colors: (() => {
       const bg = css("--bg"), ink = css("--ink"), line = css("--line"), muted = css("--muted"), accent = css("--accent");
@@ -159,6 +161,8 @@ export default function CodeEditor({
         overviewRulerBorder: false,
         bracketPairColorization: { enabled: false },
         matchBrackets: "near",
+        // shapes are written B×T×D throughout; Monaco would box every × as an ambiguous character
+        unicodeHighlight: { ambiguousCharacters: false },
         fixedOverflowWidgets: true,
         suggestFontSize: 12,
         suggestLineHeight: 20,

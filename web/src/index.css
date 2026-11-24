@@ -18,6 +18,10 @@
   --mono: "JetBrains Mono", ui-monospace, monospace;
   --band-warn: rgba(17, 17, 17, 0.06);
   --band-spike: rgba(217, 45, 32, 0.12);
+  /* code editor only: strings, numbers, decorators (keywords take the accent) */
+  --code-string: #1a7f37;
+  --code-number: #a65e00;
+  --code-tag: #8250df;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -30,6 +34,9 @@
     --error: #f04438;
     --band-warn: rgba(237, 237, 234, 0.07);
     --band-spike: rgba(240, 68, 56, 0.18);
+    --code-string: #5fbf75;
+    --code-number: #e0a052;
+    --code-tag: #b392f0;
     color-scheme: dark;
   }
 }
@@ -42,6 +49,9 @@
   --error: #f04438;
   --band-warn: rgba(237, 237, 234, 0.07);
   --band-spike: rgba(240, 68, 56, 0.18);
+  --code-string: #5fbf75;
+  --code-number: #e0a052;
+  --code-tag: #b392f0;
   color-scheme: dark;
 }
 
