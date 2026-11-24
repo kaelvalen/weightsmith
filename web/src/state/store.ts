@@ -73,6 +73,8 @@ interface State {
   modelView: "graph" | "code";
   /** trainscope on the canvas: the run whose recording is shown, node heat (max z) and the spike source */
   diag: { run: string | null; paint: boolean; heat: Record<string, number>; source: string | null; layers: Record<string, string[]> };
+  /** the active run's node profile painted on the canvas (share of step time per node) */
+  profPaint: boolean;
   palette: boolean;
   notice: { text: string; error?: boolean } | null;
   inspectorFocus: number;
@@ -110,6 +112,7 @@ interface State {
   setRunsTab: (t: RunsTab) => void;
   setModelView: (v: "graph" | "code") => void;
   setDiag: (d: Partial<State["diag"]>) => void;
+  setProfPaint: (on: boolean) => void;
   setPalette: (open: boolean) => void;
   notify: (text: string, error?: boolean) => void;
   validateRemote: () => Promise<void>;
@@ -186,6 +189,7 @@ export const useStore = create<State>((set, get) => {
     runsTab: "metrics",
     modelView: "graph",
     diag: { run: null, paint: false, heat: {}, source: null, layers: {} },
+    profPaint: false,
     palette: false,
     notice: null,
     inspectorFocus: 0,
@@ -421,7 +425,9 @@ export const useStore = create<State>((set, get) => {
 
     setRunsTab: (t) => set({ runsTab: t }),
     setModelView: (v) => set({ modelView: v }),
-    setDiag: (d) => set({ diag: { ...get().diag, ...d } }),
+    // one paint at a time: the trainscope drift tint and the profile tint would mix colours
+    setDiag: (d) => set({ diag: { ...get().diag, ...d }, ...(d.paint ? { profPaint: false } : {}) }),
+    setProfPaint: (on) => set({ profPaint: on, ...(on ? { diag: { ...get().diag, paint: false } } : {}) }),
     setPalette: (open) => set({ palette: open }),
 
     notify: (text, error) => {

@@ -219,6 +219,7 @@ function Metrics() {
         </div>
       )}
       <TryIt run={run} />
+      <Profile run={run} />
       <div className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-6 gap-y-2 overflow-y-auto px-4 py-2">
         <LineChart
           title="loss"
@@ -247,6 +248,54 @@ function Metrics() {
           <LineChart title="KL to base (anchor prompts)" series={[{ id: "kl", label: "KL", points: series(events, "metric", "loss/kl_to_base") }]} height={190} />
         )}
       </div>
+    </div>
+  );
+}
+
+/** Where a step's time goes: the run's node profile (a few steps after warm-up), and a canvas toggle. */
+function Profile({ run }: { run: RunRecord }) {
+  const p = run.summary?.profile;
+  const paint = useStore((s) => s.profPaint);
+  const setPaint = useStore((s) => s.setProfPaint);
+  const setView = useStore((s) => s.setView);
+  const select = useStore((s) => s.select);
+  if (!p?.nodes || !p.step_ms) return null;
+  const rows = Object.entries(p.nodes as Record<string, { forward_ms: number; backward_ms: number; memory_mb?: number }>)
+    .map(([id, n]) => ({ id, ms: n.forward_ms + n.backward_ms, ...n }))
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 6);
+  return (
+    <div className="px-4 pt-2" data-testid="node-profile">
+      <div className="flex items-baseline gap-3 text-small">
+        <span className="text-label text-muted">
+          where time goes · {p.step_ms.toFixed(1)} ms/step on {p.device}, {p.steps} steps
+        </span>
+        <button
+          className="link ml-auto text-label"
+          aria-pressed={paint}
+          style={{ color: paint ? "var(--ink)" : undefined }}
+          onClick={() => {
+            setPaint(!paint);
+            if (!paint) setView("model");
+          }}
+        >
+          paint canvas
+        </button>
+      </div>
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 p-0 text-small">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <button className="grid w-full grid-cols-[1fr_64px_64px] items-center gap-2 py-0.5 text-left" onClick={() => select([r.id])}
+              title={`forward ${r.forward_ms.toFixed(2)} ms · backward ${r.backward_ms.toFixed(2)} ms${r.memory_mb !== undefined ? ` · ${r.memory_mb.toFixed(0)} MB kept by forward` : ""}`}>
+              <span className="num truncate">{r.id}</span>
+              <span className="h-1.5 bg-line">
+                <span className="block h-full bg-accent" style={{ width: `${Math.min(100, (100 * r.ms) / p.step_ms)}%` }} />
+              </span>
+              <span className="num text-right text-label text-muted">{r.ms.toFixed(1)} ms</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

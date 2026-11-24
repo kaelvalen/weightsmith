@@ -108,6 +108,105 @@ def pick_device(name: str) -> torch.device:
     return torch.device(name)
 
 
+class NodeProfiler:
+    """Time and memory per graph node over a few training steps, emitted once as a "profile" event.
+
+    Forward: pre/post hooks on the model's top-level modules (one per node; a tied loop's calls add up).
+    Backward: gradient hooks on each module's output (its backward starts) and input (it ends): tensor
+    hooks, so autograd is not rewired the way full backward hooks rewire it. On CUDA every mark is an
+    event in stream order, read after the window; elsewhere it is the wall clock.
+    shortcut: an input that also feeds other nodes (a residual) gets its gradient only after all of them,
+    so that node's backward includes theirs; fine for finding the heavy nodes, not for exact attribution.
+    """
+
+    def __init__(self, model: torch.nn.Module, device: torch.device, start: int, steps: int):
+        mm = HERE / "module_map.json"
+        names = json.loads(mm.read_text()) if mm.exists() else {}
+        self.cuda, self.device = device.type == "cuda", device
+        self.start, self.stop = start, start + steps
+        self.on, self.done = False, False
+        self.marks: list[tuple[str, str, object, object]] = []  # node, phase, begin, end
+        self.mem: dict[str, float] = {}
+        self.steps: list[tuple[object, object]] = []
+        self._stack: dict[str, list] = {}
+        self.handles = []
+        for attr, mod in model.named_children():
+            node = names.get(attr, attr)
+            self.handles += [mod.register_forward_pre_hook(self._pre(node)), mod.register_forward_hook(self._post(node))]
+
+    def _now(self):
+        if self.cuda:
+            e = torch.cuda.Event(enable_timing=True)
+            e.record()
+            return e
+        return time.perf_counter()
+
+    def _ms(self, a, b) -> float:
+        return a.elapsed_time(b) if self.cuda else (b - a) * 1000
+
+    @staticmethod
+    def _tensors(x) -> list[torch.Tensor]:
+        if torch.is_tensor(x):
+            return [x]
+        if isinstance(x, dict):
+            x = list(x.values())
+        return [t for v in x for t in NodeProfiler._tensors(v)] if isinstance(x, (list, tuple)) else []
+
+    def _pre(self, node: str):
+        def hook(_mod, _args):
+            if self.on:
+                self._stack.setdefault(node, []).append((self._now(), torch.cuda.memory_allocated(self.device) if self.cuda else 0))
+        return hook
+
+    def _post(self, node: str):
+        def hook(_mod, args, out):
+            if not self.on or not self._stack.get(node):
+                return
+            begin, mem = self._stack[node].pop()
+            self.marks.append((node, "forward", begin, self._now()))
+            if self.cuda:
+                self.mem[node] = self.mem.get(node, 0.0) + (torch.cuda.memory_allocated(self.device) - mem)
+            outs = [t for t in self._tensors(out) if t.requires_grad]
+            ins = [t for t in self._tensors(args) if t.requires_grad]
+            if outs and ins:
+                mark: dict = {}
+                outs[0].register_hook(lambda g: mark.setdefault("begin", self._now()) and None)
+                ins[0].register_hook(lambda g: self.marks.append((node, "backward", mark["begin"], self._now())) if "begin" in mark else None)
+        return hook
+
+    def begin(self, step: int) -> None:
+        self.on = not self.done and self.start <= step < self.stop
+        if self.on:
+            self._step_begin = self._now()
+
+    def end(self, step: int) -> None:
+        if not self.on:
+            return
+        self.steps.append((self._step_begin, self._now()))
+        self.on = False
+        if step + 1 >= self.stop:
+            self.finish()
+
+    def finish(self) -> None:
+        for h in self.handles:
+            h.remove()
+        self.done = True
+        if not self.steps:
+            return
+        if self.cuda:
+            torch.cuda.synchronize(self.device)
+        n = len(self.steps)
+        nodes: dict[str, dict] = {}
+        for node, phase, a, b in self.marks:
+            d = nodes.setdefault(node, {"forward_ms": 0.0, "backward_ms": 0.0})
+            d[f"{phase}_ms"] += self._ms(a, b) / n
+        for node, m in self.mem.items():
+            nodes.setdefault(node, {"forward_ms": 0.0, "backward_ms": 0.0})["memory_mb"] = m / n / 2**20
+        step_ms = sum(self._ms(a, b) for a, b in self.steps) / n
+        emit("profile", steps=n, device=self.device.type, step_ms=step_ms, nodes=nodes)
+        log(f"profile: {n} steps at {step_ms:.1f} ms; slowest node " + max(nodes, key=lambda k: nodes[k]["forward_ms"] + nodes[k]["backward_ms"], default="—"))
+
+
 def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
     params = [p for p in model.parameters() if p.requires_grad]
     if not params:
@@ -462,6 +561,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             log(f"trainscope: recording off ({type(exc).__name__}: {exc})")
 
+    prof = None
+    np_cfg = dc.get("node_profile")
+    if np_cfg:  # diagnostics never stop training
+        np_cfg = np_cfg if isinstance(np_cfg, dict) else {}
+        try:  # after warm-up (allocator, cuDNN autotune), a few steps
+            prof = NodeProfiler(getattr(model, "_orig_mod", model), device, step + int(np_cfg.get("start", 5)), int(np_cfg.get("steps", 3)))
+        except Exception as exc:
+            log(f"profile: off ({type(exc).__name__}: {exc})")
+
     log_every = tc.get("log_every", 10)
     eval_every = tc.get("eval_every")
     ckpt_every = tc.get("checkpoint", {}).get("every_steps")
@@ -512,6 +620,8 @@ def main(argv: list[str] | None = None) -> int:
                         raise KeyboardInterrupt
 
                 batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+                if prof and micro == 0:
+                    prof.begin(step)
                 with amp():
                     out = model(**batch)
                 loss = out["loss"]
@@ -565,6 +675,12 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     opt.step()
                 sched.step()
+                if prof:
+                    try:
+                        prof.end(step)
+                    except Exception as exc:
+                        log(f"profile: off ({type(exc).__name__}: {exc})")
+                        prof = None
                 step += 1
                 if spike:
                     emit("spike", step=step, score=float(spike["spike_score"]))
@@ -612,6 +728,11 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as exc:
                 log(f"trainscope: could not close the recording ({type(exc).__name__}: {exc})")
 
+    if prof and not prof.done:  # the run ended inside the window: report the steps it has
+        try:
+            prof.finish()
+        except Exception as exc:
+            log(f"profile: off ({type(exc).__name__}: {exc})")
     if val_loader and state == "completed" and last_eval != step:
         emit("eval", step=step, **evaluate(model, val_loader, device, amp, metrics_cfg))
     raw = getattr(model, "_orig_mod", model)

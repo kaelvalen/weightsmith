@@ -355,3 +355,21 @@ def test_estimate_measures_a_training_step(client):
     assert m["activations"] > 0 and m["total"] == sum(m[k] for k in ("weights", "grads", "optimizer", "activations"))
     bad = {**job["graph"], "edges": job["graph"]["edges"][:-1]}
     assert client.post("/api/estimate", json={"graph": bad}).json()["ok"] is False
+
+
+def test_node_profile_lands_in_the_run_summary(client):
+    job = tiny_classifier(epochs=1, diagnostics={"trainscope": False, "node_profile": {"start": 1, "steps": 2}})
+    rec = submit(client, job)
+    assert wait(client, rec["id"])["status"] == "completed"
+    prof = client.get(f"/api/runs/{rec['id']}").json()["summary"]["profile"]
+    assert prof["steps"] == 2 and prof["step_ms"] > 0
+    assert set(prof["nodes"]) == {"fc1", "fc2"}  # GELU is a function call, not a module
+    assert all(n["forward_ms"] > 0 for n in prof["nodes"].values())
+    assert prof["nodes"]["fc2"]["backward_ms"] > 0  # fc1's input is data: no gradient reaches it, so no backward mark
+
+
+def test_node_profile_reports_a_run_shorter_than_its_window(client):
+    job = tiny_classifier(epochs=1, max_steps=3, diagnostics={"trainscope": False, "node_profile": {"start": 1, "steps": 50}})
+    rec = submit(client, job)
+    assert wait(client, rec["id"])["status"] == "completed"
+    assert client.get(f"/api/runs/{rec['id']}").json()["summary"]["profile"]["steps"] == 2

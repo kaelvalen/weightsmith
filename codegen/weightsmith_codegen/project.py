@@ -36,7 +36,8 @@ DEFAULT_TRAIN: dict[str, Any] = {
     "eval_every": None,
     "checkpoint": {"every_steps": None, "keep": 2},
     # trainscope recording under <run>/scope/; not part of the run's identity
-    "diagnostics": {"trainscope": True, "profile": "weightsmith"},
+    # node_profile: per-node time and memory over a few steps after warm-up ({"start": 5, "steps": 3})
+    "diagnostics": {"trainscope": True, "profile": "weightsmith", "node_profile": True},
 }
 
 DEFAULT_DATA: dict[str, Any] = {"source": "synthetic", "split": {"val": 0.1, "seed": 0}, "preprocess": []}

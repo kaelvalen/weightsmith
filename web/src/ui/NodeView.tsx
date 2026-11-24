@@ -64,6 +64,15 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
   const heat = useStore((s) => (s.diag.paint && s.diag.run === s.activeRun ? s.diag.heat[node.id] : undefined));
   const source = useStore((s) => s.diag.run === s.activeRun && s.diag.source === node.id);
   const tint = heat === undefined ? 0 : Math.round(Math.min(Math.max(heat / 6, 0), 1) * 45);
+  // the active run's node profile: share of the step's time spent in this node (forward + backward)
+  // numbers, not an object: a fresh object per selection would re-render every node on every store change
+  const profMs = useStore((s): number | undefined => {
+    const n = s.profPaint ? s.runs.find((r) => r.id === s.activeRun)?.summary?.profile?.nodes?.[node.id] : undefined;
+    return n ? n.forward_ms + n.backward_ms : undefined;
+  });
+  const stepMs = useStore((s): number | undefined => s.runs.find((r) => r.id === s.activeRun)?.summary?.profile?.step_ms);
+  const prof = profMs !== undefined && stepMs ? { ms: profMs, share: profMs / stepMs } : undefined;
+  const profTint = prof ? Math.round(Math.min(Math.max(prof.share, 0), 1) * 60) : 0;
   const border = selected ? "var(--accent)" : nodeError || source ? "var(--error)" : frozen ? "var(--muted)" : "var(--ink)";
   const slot = (i: number, n: number) => `calc(${(100 * i) / n}% + 12px)`;
 
@@ -90,11 +99,16 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
     <div
       className="relative bg-bg"
       data-paint={heat === undefined ? undefined : heat.toFixed(1)}
+      data-profile={prof ? prof.share.toFixed(3) : undefined}
       data-spike-source={source || undefined}
       title={source ? "trainscope: this node's layers crossed 3σ first, before the spike" : undefined}
       style={{
         width: NODE_W,
-        background: tint ? `color-mix(in srgb, var(--error) ${tint}%, var(--bg))` : undefined,
+        background: tint
+          ? `color-mix(in srgb, var(--error) ${tint}%, var(--bg))`
+          : profTint
+            ? `color-mix(in srgb, var(--accent) ${profTint}%, var(--bg))`
+            : undefined,
         outline: source ? "2px solid var(--error)" : undefined,
         outlineOffset: 2,
         border: `1px ${frozen ? "dashed" : "solid"} ${border}`,
@@ -112,7 +126,10 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
             {firstError.message}
           </div>
         ) : (
-          <div className="truncate text-label text-muted">{kind}</div>
+          <div className="truncate text-label text-muted">
+            {kind}
+            {prof && <span className="num text-ink"> · {(100 * prof.share).toFixed(0)}% · {prof.ms.toFixed(1)} ms</span>}
+          </div>
         )}
         <div className="flex items-baseline justify-between gap-2">
           <div className={`truncate font-medium ${node.disabled ? "line-through" : ""}`}>{node.label || node.id}</div>

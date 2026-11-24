@@ -283,6 +283,8 @@ class JobManager:
             self.store.update_run(rid, summary=s)
         elif t == "gate":
             self.store.update_run(rid, summary={"gate": {k: ev[k] for k in ("mean", "max", "kappa", "passed", "prompts") if k in ev}})
+        elif t == "profile":
+            self.store.update_run(rid, summary={"profile": {k: ev[k] for k in ("steps", "device", "step_ms", "nodes") if k in ev}})
         elif t == "error":
             self.store.update_run(rid, error={k: v for k, v in ev.items() if k not in ("seq", "ts", "run", "type")})
             # A live process is still flushing (trainscope, checkpoints) after its error event:
