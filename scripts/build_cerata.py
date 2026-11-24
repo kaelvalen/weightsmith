@@ -202,24 +202,28 @@ def main() -> int:
         Path(sys.argv[2]).write_text(json.dumps({"graph": v["graph"], **(v.get("job") or p["job"])}, indent=1))
         print(f"wrote the {name} job to {sys.argv[2]}")
         return 0
-    url = "http://127.0.0.1:" + (sys.argv[1] if len(sys.argv) > 1 else "7861")
-    p = project()
+    save(project(), sys.argv[1] if len(sys.argv) > 1 else "7861")
+    return 0
+
+
+def save(p: dict, port: str) -> None:
+    """PUT the project to the daemon on `port`, keeping changed variants; else write the store directly."""
+    url, slug = "http://127.0.0.1:" + port, p["slug"]
     try:
-        old = json.loads(urllib.request.urlopen(f"{url}/api/projects/cerata", timeout=5).read())
+        old = json.loads(urllib.request.urlopen(f"{url}/api/projects/{slug}", timeout=5).read())
     except Exception:
         old = None
     p = merge_previous(p, old)
     body = json.dumps(p).encode()
     try:
-        req = urllib.request.Request(f"{url}/api/projects/cerata", data=body, headers={"content-type": "application/json"}, method="PUT")
+        req = urllib.request.Request(f"{url}/api/projects/{slug}", data=body, headers={"content-type": "application/json"}, method="PUT")
         urllib.request.urlopen(req, timeout=10).read()
         print(f"saved through {url}: variants {', '.join(p['variants'])}")
     except Exception:
         from weightsmith_runtime.store import Store
 
         Store().save_project(p)
-        print(f"daemon not reachable; wrote ~/.weightsmith/projects/cerata.json: variants {', '.join(p['variants'])}")
-    return 0
+        print(f"daemon not reachable; wrote ~/.weightsmith/projects/{slug}.json: variants {', '.join(p['variants'])}")
 
 
 if __name__ == "__main__":
