@@ -674,6 +674,13 @@
      "choices": null,
      "doc": ""
     },
+    "z_loss": {
+     "default": 0.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "PaLM z-loss: adds this \u00d7 mean logsumexp(logits)\u00b2 over the targets, keeping logits from drifting"
+    },
     "ignore_index": {
      "default": -100,
      "kind": "int",
@@ -757,6 +764,13 @@
      "required": false,
      "choices": null,
      "doc": "All repeats share one set of weights"
+    },
+    "inject": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": "Looped transformer: from the second repeat on, each input is the previous output plus the original input"
     },
     "args": {
      "default": {},
@@ -2089,6 +2103,13 @@
      "required": false,
      "choices": null,
      "doc": "Llama 4 NoPE layers: scale q by log(position) for long context"
+    },
+    "softcap": {
+     "default": 0.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "Gemma 2: attention logits become softcap \u00b7 tanh(s / softcap) (0 = off)"
     }
    },
    "loss": false
@@ -4280,6 +4301,93 @@
      "required": false,
      "choices": null,
      "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "DyT",
+   "category": "norm",
+   "doc": "Dynamic Tanh, a normalisation-free LayerNorm replacement: \u03b3 \u00b7 tanh(\u03b1\u00b7x) + \u03b2 (Zhu et al. 2025).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out"
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "init_alpha": {
+     "default": 0.5,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "AdaLN",
+   "category": "norm",
+   "doc": "Adaptive LayerNorm (DiT adaLN-Zero, FiLM): LN(x) \u00b7 (1 + scale) + shift, scale and shift from a condition vector.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    },
+    {
+     "name": "cond",
+     "optional": false,
+     "doc": "Condition B\u00d7C (timestep, class, style embedding)"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out"
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "cond_dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "eps": {
+     "default": 1e-06,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "zero_init": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": "Start as plain LN: the condition projection is initialised to zero"
     }
    },
    "loss": false

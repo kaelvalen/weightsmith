@@ -11879,6 +11879,110 @@
   }
  },
  {
+  "name": "node_loss_CrossEntropy_z",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "i0",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       5
+      ],
+      "dtype": "f32",
+      "field": "x"
+     }
+    },
+    {
+     "id": "i1",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T"
+      ],
+      "dtype": "i64",
+      "field": "f1"
+     }
+    },
+    {
+     "id": "n",
+     "type": "CrossEntropy",
+     "params": {
+      "z_loss": 0.0001
+     }
+    }
+   ],
+   "edges": [
+    [
+     "i0.out",
+     "n.logits"
+    ],
+    [
+     "i1.out",
+     "n.target"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "i0.out": {
+     "shape": [
+      "B",
+      "T",
+      5
+     ],
+     "dtype": "f32"
+    },
+    "i1.out": {
+     "shape": [
+      "B",
+      "T"
+     ],
+     "dtype": "i64"
+    },
+    "n.logits": {
+     "shape": [
+      "B",
+      "T",
+      5
+     ],
+     "dtype": "f32"
+    },
+    "n.loss": {
+     "shape": [],
+     "dtype": "f32"
+    },
+    "n.target": {
+     "shape": [
+      "B",
+      "T"
+     ],
+     "dtype": "i64"
+    }
+   },
+   "params": {
+    "i0": [
+     0,
+     0
+    ],
+    "i1": [
+     0,
+     0
+    ],
+    "n": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
   "name": "node_loss_MSE",
   "graph": {
    "schema": 1,
@@ -17583,6 +17687,744 @@
     "n": [
      16,
      16
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_DyT",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "n",
+     "type": "DyT",
+     "params": {
+      "dim": 16
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "n.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "n": [
+     33,
+     33
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_AdaLN",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "y",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       6
+      ],
+      "dtype": "f32",
+      "field": "z"
+     }
+    },
+    {
+     "id": "n",
+     "type": "AdaLN",
+     "params": {
+      "dim": 16,
+      "cond_dim": 6
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "y.out",
+     "n.cond"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "n.cond": {
+     "shape": [
+      "B",
+      6
+     ],
+     "dtype": "f32"
+    },
+    "n.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "y.out": {
+     "shape": [
+      "B",
+      6
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "n": [
+     224,
+     224
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ],
+    "y": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_AdaLN_image",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       4,
+       4,
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "y",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       6
+      ],
+      "dtype": "f32",
+      "field": "z"
+     }
+    },
+    {
+     "id": "n",
+     "type": "AdaLN",
+     "params": {
+      "dim": 16,
+      "cond_dim": 6,
+      "zero_init": false
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "y.out",
+     "n.cond"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "n.cond": {
+     "shape": [
+      "B",
+      6
+     ],
+     "dtype": "f32"
+    },
+    "n.in": {
+     "shape": [
+      "B",
+      4,
+      4,
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      4,
+      4,
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      4,
+      4,
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      4,
+      4,
+      16
+     ],
+     "dtype": "f32"
+    },
+    "y.out": {
+     "shape": [
+      "B",
+      6
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "n": [
+     224,
+     224
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ],
+    "y": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_Attention_softcap",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "n",
+     "type": "Attention",
+     "params": {
+      "dim": 16,
+      "heads": 4,
+      "causal": true,
+      "softcap": 5.0
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "n.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "n": [
+     1088,
+     1088
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_Attention_softcap_mask",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "m",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T"
+      ],
+      "dtype": "i64",
+      "field": "mask"
+     }
+    },
+    {
+     "id": "n",
+     "type": "Attention",
+     "params": {
+      "dim": 16,
+      "heads": 4,
+      "softcap": 5.0
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "m.out",
+     "n.mask"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "m.out": {
+     "shape": [
+      "B",
+      "T"
+     ],
+     "dtype": "i64"
+    },
+    "n.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.mask": {
+     "shape": [
+      "B",
+      "T"
+     ],
+     "dtype": "i64"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "m": [
+     0,
+     0
+    ],
+    "n": [
+     1088,
+     1088
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "node_Subgraph_inject",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "loop",
+     "type": "Subgraph",
+     "params": {
+      "graph": "blk",
+      "repeat": 3,
+      "tie_weights": true,
+      "inject": true
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "loop.x"
+    ],
+    [
+     "loop.out",
+     "o.in"
+    ]
+   ],
+   "subgraphs": {
+    "blk": {
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "T",
+         16
+        ]
+       }
+      },
+      {
+       "id": "ln",
+       "type": "LayerNorm",
+       "params": {
+        "dim": 16
+       }
+      },
+      {
+       "id": "fc",
+       "type": "Linear",
+       "params": {
+        "in": 16,
+        "out": 16
+       }
+      },
+      {
+       "id": "res",
+       "type": "Add"
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "ln.in"
+      ],
+      [
+       "ln.out",
+       "fc.in"
+      ],
+      [
+       "x.out",
+       "res.a"
+      ],
+      [
+       "fc.out",
+       "res.b"
+      ],
+      [
+       "res.out",
+       "out.in"
+      ]
+     ]
+    }
+   }
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "loop.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "loop.x": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "loop": [
+     304,
+     304
     ],
     "o": [
      0,

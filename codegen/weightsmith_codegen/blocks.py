@@ -79,13 +79,14 @@ class Attention(nn.Module):
 
     def __init__(self, dim: int, heads: int, kv_heads: int | None = None, causal: bool = False, dropout: float = 0.0,
                  bias: bool = True, o_bias: bool = True, rope: bool = False, rope_theta: float = 10000.0,
-                 rope_scaling: dict | None = None, qk_norm: str = "none", chunk: int = 0, nope_temp: bool = False):
+                 rope_scaling: dict | None = None, qk_norm: str = "none", chunk: int = 0, nope_temp: bool = False,
+                 softcap: float = 0.0):
         super().__init__()
         self.heads = heads
         self.kv_heads = kv_heads or heads
         self.head_dim = dim // heads
         self.causal, self.dropout, self.rope, self.qk_norm = causal, dropout, rope, qk_norm
-        self.chunk, self.nope_temp = chunk, nope_temp
+        self.chunk, self.nope_temp, self.softcap = chunk, nope_temp, softcap
         self.q_proj = nn.Linear(dim, dim, bias=bias)
         self.k_proj = nn.Linear(dim, self.kv_heads * self.head_dim, bias=bias)
         self.v_proj = nn.Linear(dim, self.kv_heads * self.head_dim, bias=bias)
@@ -153,8 +154,17 @@ class Attention(nn.Module):
                 attn_mask = attn_mask + bias.to(q.dtype)
             if mask is not None:  # padding keys are never attended to
                 attn_mask = attn_mask + torch.zeros(B, 1, 1, T, dtype=q.dtype, device=x.device).masked_fill(mask[:, None, None, :] == 0, float("-inf"))
-        y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=self.causal and attn_mask is None,
-                                           dropout_p=self.dropout if self.training else 0.0)
+        if self.softcap:  # capped logits: SDPA cannot apply tanh, so attention is written out
+            s = (q @ k.transpose(-2, -1)) * self.head_dim ** -0.5
+            s = self.softcap * torch.tanh(s / self.softcap)
+            if attn_mask is not None:
+                s = s + attn_mask
+            elif self.causal:
+                s = s.masked_fill(torch.ones(T, T, dtype=torch.bool, device=x.device).triu(1), float("-inf"))
+            y = F.dropout(s.softmax(-1), self.dropout, self.training) @ v
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=self.causal and attn_mask is None,
+                                               dropout_p=self.dropout if self.training else 0.0)
         return self.o_proj(y.transpose(1, 2).reshape(B, T, D))
 '''
 
@@ -475,6 +485,38 @@ class LayerScale(nn.Module):
         return x * self.gamma
 '''
 
+DYT = '''
+class DyT(nn.Module):
+    """Dynamic Tanh: γ · tanh(α·x) + β over the last dim, a normalisation-free stand-in for LayerNorm."""
+
+    def __init__(self, dim: int, init_alpha: float = 0.5):
+        super().__init__()
+        self.alpha = nn.Parameter(torch.full((1,), init_alpha))
+        self.weight = nn.Parameter(torch.ones(dim))
+        self.bias = nn.Parameter(torch.zeros(dim))
+
+    def forward(self, x):
+        return torch.tanh(self.alpha * x) * self.weight + self.bias
+'''
+
+ADALN = '''
+class AdaLN(nn.Module):
+    """LN(x) · (1 + scale) + shift, with scale and shift projected from a condition vector B×C (DiT, FiLM)."""
+
+    def __init__(self, dim: int, cond_dim: int, eps: float = 1e-6, zero_init: bool = True):
+        super().__init__()
+        self.norm = nn.LayerNorm(dim, eps=eps, elementwise_affine=False)
+        self.proj = nn.Linear(cond_dim, 2 * dim)
+        if zero_init:  # adaLN-Zero: starts as a plain LayerNorm
+            nn.init.zeros_(self.proj.weight)
+            nn.init.zeros_(self.proj.bias)
+
+    def forward(self, x, cond):
+        shift, scale = self.proj(cond).chunk(2, dim=-1)
+        view = (cond.shape[0],) + (1,) * (x.dim() - 2) + (x.shape[-1],)  # broadcast over every middle dim
+        return self.norm(x) * (1 + scale.view(view)) + shift.view(view)
+'''
+
 SQUEEZE_EXCITE = '''
 class SqueezeExcite(nn.Module):
     """Channel gate: average over the spatial dims, bottleneck MLP, sigmoid, rescale channels."""
@@ -657,6 +699,8 @@ BLOCKS = {
     "Swish": SWISH,
     "LearnedTensor": LEARNED_TENSOR,
     "LayerScale": LAYER_SCALE,
+    "DyT": DYT,
+    "AdaLN": ADALN,
     "SqueezeExcite": SQUEEZE_EXCITE,
     "ALiBi": ALIBI,
     "SlidingWindowBias": SLIDING_WINDOW,

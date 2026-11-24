@@ -148,7 +148,7 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
                 extra += ", o_bias=False"
             if p.get("rope"):
                 extra += f", rope=True, rope_theta={_r(p['rope_theta'])}"
-            extra += _kw(p, "rope_scaling", None) + _kw(p, "qk_norm", "none") + _kw(p, "chunk", 0) + _kw(p, "nope_temp", False)
+            extra += _kw(p, "rope_scaling", None) + _kw(p, "qk_norm", "none") + _kw(p, "chunk", 0) + _kw(p, "nope_temp", False) + _kw(p, "softcap", 0.0)
             return (
                 f"Attention({p['dim']}, heads={p['heads']}{extra}, causal={p['causal']}, dropout={_r(p['dropout'])}, bias={p['bias']})",
                 {"Attention"},
@@ -181,6 +181,10 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
             return f"nn.BatchNorm3d({p['features']}{_kw(p, 'eps', 1e-5)}{_kw(p, 'momentum', 0.1)})", set()
         case "LayerScale":
             return f"LayerScale({p['dim']}{_kw(p, 'init', 1e-5)})", {"LayerScale"}
+        case "DyT":
+            return f"DyT({p['dim']}{_kw(p, 'init_alpha', 0.5)})", {"DyT"}
+        case "AdaLN":
+            return f"AdaLN({p['dim']}, {p['cond_dim']}{_kw(p, 'eps', 1e-6)}{_kw(p, 'zero_init', True)})", {"AdaLN"}
         case "SqueezeExcite":
             return f"SqueezeExcite({p['channels']}{_kw(p, 'reduction', 4)})", {"SqueezeExcite"}
         case "ALiBi":
@@ -209,7 +213,7 @@ _MODULE_CALL = {
     "SinusoidalPositional", "ClassToken", "PatchEmbed", "RelativePositionBias", "LayerNorm", "RMSNorm", "BatchNorm1d",
     "BatchNorm2d", "GroupNorm", "InstanceNorm2d", "MLP", "GatedMLP", "MoE", "Mamba", "Dropout", "DropPath",
     "LSTM", "GRU", "RNN", "Dropout2d", "PReLU", "Swish", "MaxPool3d", "AvgPool3d", "AdaptiveMaxPool1d", "AdaptiveMaxPool2d",
-    "BatchNorm3d", "LayerScale", "SqueezeExcite", "ALiBi", "SlidingWindowBias", "LinearAttention", "TimestepEmbedding", "VectorQuantizer",
+    "BatchNorm3d", "LayerScale", "DyT", "SqueezeExcite", "ALiBi", "SlidingWindowBias", "LinearAttention", "TimestepEmbedding", "VectorQuantizer",
     "DiffusionForward",
 }
 
@@ -225,6 +229,8 @@ def _expr(t: str, p: dict[str, Any], mod: str, a: dict[str, str], rank: int | No
             return f"{mod}({x}{extra})"
         case "CrossAttention":
             return f"{mod}({x}, {a['context']})"
+        case "AdaLN":
+            return f"{mod}({x}, {a['cond']})"
         case "GELU":
             return f"F.gelu({x}, approximate='tanh')" if p.get("approximate") == "tanh" else f"F.gelu({x})"
         case "ReLU":
@@ -383,7 +389,12 @@ def _loss_expr(t: str, p: dict[str, Any], a: dict[str, str]) -> str:
         case "CrossEntropy":
             ls = f", label_smoothing={_r(p['label_smoothing'])}" if p["label_smoothing"] else ""
             ls += f", ignore_index={p['ignore_index']}" if p.get("ignore_index", -100) != -100 else ""
-            return f"F.cross_entropy({a['logits']}.flatten(0, -2).float(), {a['target']}.flatten(){ls})"
+            ce = f"F.cross_entropy({a['logits']}.flatten(0, -2).float(), {a['target']}.flatten(){ls})"
+            if not p.get("z_loss"):
+                return ce
+            # z-loss on the positions that have a target, like the cross-entropy itself
+            keep = f"{a['target']}.flatten() != {p.get('ignore_index', -100)}"
+            return f"{ce} + {_r(p['z_loss'])} * {a['logits']}.flatten(0, -2).float().logsumexp(-1)[{keep}].pow(2).mean()"
         case "MSE":
             return f"F.mse_loss({a['pred']}.float(), {a['target']}.float())"
         case "BCEWithLogits":
@@ -555,8 +566,16 @@ def _emit_forward(e: Emitter, body: Body, ind: str, var_of_input: dict[str, str]
                 side = [args[i] for i in sig["inputs"][len(outs) :]]  # same value for every repeat
                 e.emit(f"{ind}{target} = {', '.join(carried)}  # node: {nid}", tag)
                 it = f"self.{name}" if not p["tie_weights"] else f"[self.{name}] * {p['repeat']}"
-                e.emit(f"{ind}for block in {it}:  # node: {nid} · {p['repeat']}×", tag)
-                e.emit(f"{ind}    {target} = block({', '.join([target, *side])})  # node: {nid}{note}", tag)
+                if p.get("inject"):
+                    names = [v.strip() for v in target.split(",")]
+                    x0 = [f"{n}_x0" for n in names]
+                    e.emit(f"{ind}{', '.join(x0)} = {', '.join(carried)}  # node: {nid} · the input, added back every repeat", tag)
+                    e.emit(f"{ind}for k, block in enumerate({it}):  # node: {nid} · {p['repeat']}×, input injection", tag)
+                    fed = [f"{n} if k == 0 else {n} + {z}" for n, z in zip(names, x0)]
+                    e.emit(f"{ind}    {target} = block({', '.join([*fed, *side])})  # node: {nid}{note}", tag)
+                else:
+                    e.emit(f"{ind}for block in {it}:  # node: {nid} · {p['repeat']}×", tag)
+                    e.emit(f"{ind}    {target} = block({', '.join([target, *side])})  # node: {nid}{note}", tag)
         elif t == "PythonModule":
             call_args = ", ".join(f"{k}={v}" for k, v in args.items())
             if len(outs) == 1:

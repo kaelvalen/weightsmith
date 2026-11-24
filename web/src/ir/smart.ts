@@ -26,6 +26,8 @@ const SIZE_PARAMS: Record<string, Record<string, [string, Where][]>> = {
   SinusoidalPositional: { in: [["dim", "last"]] },
   ClassToken: { in: [["dim", "last"]] },
   LayerScale: { in: [["dim", "last"]] },
+  DyT: { in: [["dim", "last"]] },
+  AdaLN: { in: [["dim", "last"]], cond: [["cond_dim", "last"]] },
   Swish: { in: [["dim", "last"]] },
   VectorQuantizer: { in: [["dim", "last"]] },
   Mamba: { in: [["dim", "last"]] },

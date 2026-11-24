@@ -215,6 +215,22 @@ export const EXTRA_RULES: Record<string, Rules> = {
     weights: (p) => ({ weight: p.features, bias: p.features }),
   },
   LayerScale: { infer: last, weights: (p) => ({ gamma: p.dim }) },
+  DyT: { infer: last, weights: (p) => ({ alpha: 1, weight: p.dim, bias: p.dim }) },
+  AdaLN: {
+    infer: (p, ins, env) => {
+      const x = need(ins, "in");
+      const c = need(ins, "cond");
+      float(x, "in");
+      float(c, "cond");
+      rankAtLeast(x, 2, "in", env);
+      rank(c, 2, "cond", env, "B×C");
+      lastDim(x, p.dim, "in", env, "dim");
+      lastDim(c, p.cond_dim, "cond", env, "cond_dim");
+      if (!env.unify(x.shape[0], c.shape[0])) throw new ShapeError("batch of cond differs from input", "cond");
+      return { out: { shape: [...x.shape], dtype: x.dtype } };
+    },
+    weights: (p) => ({ "proj.weight": 2 * p.dim * p.cond_dim, "proj.bias": 2 * p.dim }),
+  },
   SqueezeExcite: {
     infer: (p, ins, env) => {
       const x = need(ins, "in");

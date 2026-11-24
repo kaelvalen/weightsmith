@@ -15,6 +15,7 @@ from weightsmith_core import templates, validate
 from weightsmith_core.registry import REGISTRY, expand_defaults
 
 CASES = cases()
+cases_by_name = dict(CASES)
 
 
 def test_every_node_type_has_a_case():
@@ -70,3 +71,60 @@ def test_parametric_block_args_change_counts():
     assert a.params["layer1"].total == 2 * (2 * 9 * 64 * 64 + 4 * 64)
     next(n for n in g["nodes"] if n["id"] == "layer1")["params"]["args"] = {"C": 64, "bogus": 1}
     assert any("bogus" in i.message for i in validate.analyze(g).errors)
+
+
+def _model(graph, tmp_path, name):
+    c = compile_graph(graph, validate.analyze(graph))
+    path = tmp_path / f"{name}.py"
+    path.write_text(c.model_py)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    torch.manual_seed(0)
+    return mod, mod.Model().eval(), c
+
+
+def test_attention_softcap_is_sdpa_when_the_cap_is_far_away(tmp_path):
+    mod, _, _ = _model(cases_by_name["Attention_softcap"], tmp_path, "softcap")
+    torch.manual_seed(0)
+    a = mod.Attention(16, 4, causal=True, softcap=1e6).eval()
+    b = mod.Attention(16, 4, causal=True).eval()
+    b.load_state_dict(a.state_dict())
+    x = torch.randn(2, 5, 16)
+    assert torch.allclose(a(x), b(x), atol=1e-5)
+    a.softcap = 0.5  # a tight cap flattens attention: the output changes
+    assert not torch.allclose(a(x), b(x), atol=1e-3)
+
+
+def test_adaln_zero_starts_as_layernorm(tmp_path):
+    mod, _, _ = _model(cases_by_name["AdaLN"], tmp_path, "adaln")
+    m = mod.AdaLN(16, 6).eval()
+    x, c = torch.randn(2, 5, 16), torch.randn(2, 6)
+    assert torch.allclose(m(x, c), torch.nn.functional.layer_norm(x, (16,), eps=1e-6), atol=1e-6)
+
+
+def test_subgraph_inject_adds_the_input_back_from_the_second_repeat(tmp_path):
+    from node_cases import looped
+
+    _, m, c = _model(looped(inject=True), tmp_path, "inject")
+    assert "for k, block in enumerate" in c.model_py
+    x = torch.randn(2, 5, 16)
+    blk, h = m.loop, x
+    for k in range(3):
+        h = blk(h if k == 0 else h + x)
+    with torch.no_grad():
+        assert torch.allclose(m(x=x)["o"], h)
+    _, plain, _ = _model(looped(inject=False), tmp_path, "plain")
+    plain.load_state_dict(m.state_dict())
+    with torch.no_grad():
+        assert not torch.allclose(plain(x=x)["o"], h)
+
+
+def test_cross_entropy_z_loss_skips_ignored_targets(tmp_path):
+    g = cases_by_name["loss_CrossEntropy_z"]
+    g = {**g, "nodes": [n if n["id"] != "n" else {**n, "params": {"z_loss": 0.5, "ignore_index": -1}} for n in g["nodes"]]}
+    _, m, _ = _model(g, tmp_path, "zloss")
+    logits, y = torch.randn(2, 3, 5), torch.tensor([[1, 2, -1], [0, -1, 4]])
+    keep = y != -1
+    want = torch.nn.functional.cross_entropy(logits.flatten(0, 1), y.flatten(), ignore_index=-1) + 0.5 * logits[keep].logsumexp(-1).pow(2).mean()
+    assert torch.allclose(m(x=logits, f1=y)["loss"], want)

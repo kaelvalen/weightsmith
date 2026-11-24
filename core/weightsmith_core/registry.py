@@ -498,7 +498,9 @@ register(
         "Classification loss. target defaults to the dataset label field.",
         [Port("logits"), Port("target", optional=True, doc="Unconnected: dataset field y")],
         [Port("loss")],
-        {**_LOSS_PARAMS, "label_smoothing": Param(0.0, "float"), "ignore_index": Param(-100, "int", doc="Target value that is skipped (padding, prompt tokens)"),
+        {**_LOSS_PARAMS, "label_smoothing": Param(0.0, "float"),
+         "z_loss": Param(0.0, "float", doc="PaLM z-loss: adds this × mean logsumexp(logits)² over the targets, keeping logits from drifting"),
+         "ignore_index": Param(-100, "int", doc="Target value that is skipped (padding, prompt tokens)"),
          "target_field": Param("y", "str")},
         _ce_infer,
         loss=True,
@@ -533,6 +535,7 @@ register(
             "graph": Param(None, "str", required=True),
             "repeat": Param(1, "int"),
             "tie_weights": Param(False, "bool", doc="All repeats share one set of weights"),
+            "inject": Param(False, "bool", doc="Looped transformer: from the second repeat on, each input is the previous output plus the original input"),
             "args": Param({}, "json", doc="Values for the block's $parameters, e.g. {\"C\": 128}"),
         },
     )

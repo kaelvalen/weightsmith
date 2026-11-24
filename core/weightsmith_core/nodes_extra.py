@@ -328,6 +328,29 @@ register(NodeType("BatchNorm3d", "norm", "Batch normalisation over B×C×D×H×W
                   lambda p: {"weight": p["features"], "bias": p["features"]}))
 register(NodeType("LayerScale", "norm", "Learned per-channel scale on a residual branch (CaiT, ConvNeXt), starts small.", IN, OUT,
                   {"dim": Param(None, "int", required=True), "init": Param(1e-5, "float")}, _last, lambda p: {"gamma": p["dim"]}))
+register(NodeType("DyT", "norm", "Dynamic Tanh, a normalisation-free LayerNorm replacement: γ · tanh(α·x) + β (Zhu et al. 2025).", IN, OUT,
+                  {"dim": Param(None, "int", required=True), "init_alpha": Param(0.5, "float")}, _last,
+                  lambda p: {"alpha": 1, "weight": p["dim"], "bias": p["dim"]}))
+
+
+def _adaln_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
+    x, c = _need(ins, "in"), _need(ins, "cond")
+    _float(x, "in")
+    _float(c, "cond")
+    _rank_at_least(x, 2, "in", env)
+    _rank(c, 2, "cond", env, "B×C")
+    _last_dim(x, p["dim"], "in", env, "dim")
+    _last_dim(c, p["cond_dim"], "cond", env, "cond_dim")
+    if not env.unify(x.shape[0], c.shape[0]):
+        raise ShapeError("batch of cond differs from input", "cond")
+    return {"out": TensorType(list(x.shape), x.dtype)}
+
+
+register(NodeType("AdaLN", "norm", "Adaptive LayerNorm (DiT adaLN-Zero, FiLM): LN(x) · (1 + scale) + shift, scale and shift from a condition vector.",
+                  [Port("in"), Port("cond", doc="Condition B×C (timestep, class, style embedding)")], OUT,
+                  {"dim": Param(None, "int", required=True), "cond_dim": Param(None, "int", required=True), "eps": Param(1e-6, "float"),
+                   "zero_init": Param(True, "bool", doc="Start as plain LN: the condition projection is initialised to zero")},
+                  _adaln_infer, lambda p: {"proj.weight": 2 * p["dim"] * p["cond_dim"], "proj.bias": 2 * p["dim"]}))
 
 
 def _se_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:

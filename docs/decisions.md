@@ -213,9 +213,16 @@ drift and **Show on canvas** goes to Model and paints them. The run strip states
 step rather than a spike count (the number of detections and the number of grouped events differ;
 showing both side by side was confusing).
 
+## Seventh round: safety, training at scale, more nodes
+
+- **Daemon**: browser requests from another site are refused (403), over HTTP and WebSocket; CORS only for loopback origins and `WEIGHTSMITH_ALLOW_ORIGINS`. `serve` also refuses host names other than loopback or an IP (DNS rebinding). CLI and scripts send no Origin and are unaffected.
+- **Training**: `train.grad_accum` micro-batches per optimizer step (the epoch's last window may be shorter; commands such as checkpoint act only at step boundaries), fused Adam/AdamW when every trained tensor is on CUDA, pinned loader memory and TF32 matmuls on CUDA. `grad_accum` is not in the defaults, so existing run identities stay the same.
+- **Data `tokens`**: next-token windows from a flat token file (nanoGPT's `train.bin`, `uint16` by default) through a memory map; split by position (the tail is validation), so a corpus far larger than memory costs nothing to open.
+- **Nodes 132 → 134**: `DyT` (γ·tanh(αx)+β), `AdaLN` (LN(x)·(1+scale)+shift from a condition, zero-initialised: DiT adaLN-Zero, FiLM). New parameters: `Attention.softcap` (Gemma 2; attention is written out, SDPA has no tanh), `Subgraph.inject` (looped transformer: the original input is added back from the second repeat on), `CrossEntropy.z_loss` (PaLM, over the positions that have a target). Canonical graphs expand defaults, so graphs that use Attention, Subgraph or CrossEntropy get a new hash once.
+
 ## Tests
 
-`scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 132 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
+`scripts/check.sh`: Python (core, codegen snapshots, a real CPU forward of all 134 nodes, template counts, importer equivalence, the adapter loop, daemon end to end), the TS mirror's cross-test, typecheck, build and, when Chrome is available, the browser scenarios (`scripts/e2e.sh`, `web/e2e/`).
 
 ## Left out on purpose / next
 

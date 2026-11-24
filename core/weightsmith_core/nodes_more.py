@@ -400,6 +400,7 @@ register(
             "qk_norm": Param("none", "choice", choices=["none", "rms", "l2"], doc="Normalise q and k per head (rms: learned scale, l2: none)"),
             "chunk": Param(0, "int", doc="Local attention inside chunks of this many tokens (0 = full)"),
             "nope_temp": Param(False, "bool", doc="Llama 4 NoPE layers: scale q by log(position) for long context"),
+            "softcap": Param(0.0, "float", doc="Gemma 2: attention logits become softcap · tanh(s / softcap) (0 = off)"),
         },
         _attn_infer,
         _attn_weights,

@@ -50,6 +50,15 @@ def loss(type_: str, ports: dict[str, tuple], params=None) -> dict[str, Any]:
     return _g(nodes + [n], edges)
 
 
+def looped(inject: bool, repeat: int = 3) -> dict[str, Any]:
+    """One residual block (x + Linear(LN(x))) applied `repeat` times with tied weights."""
+    block = {"nodes": [{"id": "x", "type": "Input", "params": {"shape": ["B", "T", 16]}}, {"id": "ln", "type": "LayerNorm", "params": {"dim": 16}},
+                       {"id": "fc", "type": "Linear", "params": {"in": 16, "out": 16}}, {"id": "res", "type": "Add"}, {"id": "out", "type": "Output"}],
+             "edges": [["x.out", "ln.in"], ["ln.out", "fc.in"], ["x.out", "res.a"], ["fc.out", "res.b"], ["res.out", "out.in"]]}
+    return _g([_inp("x", ("B", "T", 16)), {"id": "loop", "type": "Subgraph", "params": {"graph": "blk", "repeat": repeat, "tie_weights": True, "inject": inject}},
+               {"id": "o", "type": "Output"}], [["x.out", "loop.x"], ["loop.out", "o.in"]], {"blk": block})
+
+
 IMG = ("B", 4, 8, 8)
 SEQ = ("B", "T", 16)
 
@@ -138,6 +147,7 @@ def cases() -> list[tuple[str, dict[str, Any]]]:
         ("Identity", unary("Identity", ("B", 8))),
         ("Reparameterize", binary("Reparameterize", ("B", 8), ("B", 8), ports=("mu", "logvar"))),
         ("loss_CrossEntropy", loss("CrossEntropy", {"logits": (("B", 5), "f32"), "target": (("B",), "i64")})),
+        ("loss_CrossEntropy_z", loss("CrossEntropy", {"logits": (("B", "T", 5), "f32"), "target": (("B", "T"), "i64")}, {"z_loss": 1e-4})),
         ("loss_MSE", loss("MSE", {"pred": (("B", 3), "f32"), "target": (("B", 3), "f32")})),
         ("loss_BCEWithLogits", loss("BCEWithLogits", {"pred": (("B", 3), "f32"), "target": (("B", 3), "f32")})),
         ("loss_L1", loss("L1", {"pred": (("B", 3), "f32"), "target": (("B", 3), "f32")})),
@@ -189,6 +199,14 @@ def cases() -> list[tuple[str, dict[str, Any]]]:
         ("Interpolate", unary("Interpolate", IMG, {"size": [5, 12], "mode": "bilinear"})),
         ("BatchNorm3d", unary("BatchNorm3d", ("B", 2, 4, 8, 8), {"features": 2})),
         ("LayerScale", unary("LayerScale", SEQ, {"dim": 16})),
+        ("DyT", unary("DyT", SEQ, {"dim": 16})),
+        ("AdaLN", binary("AdaLN", SEQ, ("B", 6), {"dim": 16, "cond_dim": 6}, ports=("in", "cond"))),
+        ("AdaLN_image", binary("AdaLN", ("B", 4, 4, 16), ("B", 6), {"dim": 16, "cond_dim": 6, "zero_init": False}, ports=("in", "cond"))),
+        ("Attention_softcap", unary("Attention", SEQ, {"dim": 16, "heads": 4, "causal": True, "softcap": 5.0})),
+        ("Attention_softcap_mask", _g([_inp("x", SEQ), _inp("m", ("B", "T"), "i64", field="mask"),
+                                       {"id": "n", "type": "Attention", "params": {"dim": 16, "heads": 4, "softcap": 5.0}}, {"id": "o", "type": "Output"}],
+                                      [["x.out", "n.in"], ["m.out", "n.mask"], ["n.out", "o.in"]])),
+        ("Subgraph_inject", looped(inject=True)),
         ("SqueezeExcite", unary("SqueezeExcite", IMG, {"channels": 4, "reduction": 2})),
         ("ALiBi", _g([_inp("x", SEQ), {"id": "n", "type": "ALiBi", "params": {"heads": 4}},
                       {"id": "att", "type": "Attention", "params": {"dim": 16, "heads": 4, "causal": True}}, {"id": "o", "type": "Output"}],
