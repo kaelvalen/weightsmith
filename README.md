@@ -19,6 +19,11 @@ scripts/e2e.sh              # browser scenarios only (needs Chrome/Chromium)
 Requires `uv`, `pnpm`, Node 22+, an NVIDIA driver (it also runs on CPU). The experiment store
 lives under `~/.weightsmith` (override with `WEIGHTSMITH_HOME`).
 
+The daemon runs training code, so it only answers browser requests from a canvas on this machine
+(any `localhost` / `127.0.0.1` port) or from its own address; a page on another site gets 403, and
+host names other than loopback or an IP are refused (DNS rebinding). To drive it from another
+origin, list it: `WEIGHTSMITH_ALLOW_ORIGINS=https://lab.example,http://10.0.0.7:5173`.
+
 The CLI takes the same path without the canvas:
 
 ```bash

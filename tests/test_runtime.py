@@ -299,3 +299,26 @@ def test_training_survives_a_trainscope_failure(tmp_path):
     r = subprocess.run([sys.executable, "train.py"], cwd=out, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-2000:]
     assert "trainscope" in r.stdout and "off" in r.stdout
+
+
+def test_other_sites_cannot_drive_the_daemon(tmp_path, monkeypatch):
+    from weightsmith_runtime.server import _host_ok
+
+    monkeypatch.setenv("WEIGHTSMITH_ALLOW_ORIGINS", "https://lab.example")
+    with TestClient(create_app(tmp_path / "ws", web_dist=tmp_path / "nodist")) as c:
+        evil = {"origin": "https://evil.example"}
+        assert c.post("/api/runs", json={}, headers=evil).status_code == 403
+        assert c.get("/api/projects", headers=evil).status_code == 403
+        assert c.options("/api/runs", headers={**evil, "access-control-request-method": "POST"}).status_code == 403
+        assert c.get("/api/health", headers={"origin": "null"}).status_code == 403
+        for ok in ("http://localhost:5173", "http://127.0.0.1:7860", "http://testserver", "https://lab.example"):
+            assert c.get("/api/health", headers={"origin": ok}).status_code == 200, ok
+        assert c.get("/api/health").status_code == 200  # CLI and scripts send no Origin
+        with pytest.raises(Exception):
+            with c.websocket_connect("/ws/runs/x", headers=evil):
+                pass
+    for host, ok in [("127.0.0.1:7860", True), ("localhost", True), ("[::1]:7860", True), ("10.0.0.5:7860", True),
+                     ("evil.example:7860", False), ("rebind.attacker.com", False)]:
+        assert _host_ok(host) is ok, host
+    with TestClient(create_app(tmp_path / "ws2", web_dist=tmp_path / "nodist", check_host=True), base_url="http://evil.example") as c:
+        assert c.get("/api/health").status_code == 403

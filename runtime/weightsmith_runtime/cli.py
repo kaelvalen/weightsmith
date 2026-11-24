@@ -173,7 +173,7 @@ def cmd_serve(args) -> int:
 
     from .server import create_app
 
-    app = create_app(Path(args.workspace) if args.workspace else None)
+    app = create_app(Path(args.workspace) if args.workspace else None, check_host=True)
     print(f"weightsmith daemon on http://{args.host}:{args.port}  (workspace {app.state.store.root})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0

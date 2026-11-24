@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
+import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -116,7 +119,62 @@ def _thumb(g: dict[str, Any]) -> list[list[float]]:
     return out[:400]
 
 
-def create_app(root: Path | None = None, web_dist: Path | None = None) -> FastAPI:
+LOOPBACK_ORIGIN = r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def extra_origins() -> list[str]:
+    return [o.strip().rstrip("/") for o in os.environ.get("WEIGHTSMITH_ALLOW_ORIGINS", "").split(",") if o.strip()]
+
+
+def _host_ok(host: str) -> bool:
+    """A loopback name or an IP literal: DNS rebinding needs a domain name that resolves to this machine."""
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") else host
+    name = name.strip("[]")
+    if name in LOOPBACK_HOSTS:
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+class OriginGuard:
+    """Refuse browser requests from other sites, over HTTP and WebSocket alike.
+
+    The daemon runs training code (Python nodes, file paths in jobs), so a page on another site must not be
+    able to drive it: CORS alone only hides responses, it does not stop a request from being acted on.
+    Requests without an Origin (the CLI, scripts, same-origin GETs) pass; check_host adds DNS-rebinding protection.
+    """
+
+    def __init__(self, app, check_host: bool = False):
+        self.app, self.check_host = app, check_host
+        self.loopback = re.compile(LOOPBACK_ORIGIN)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+            host, origin = headers.get("host", ""), headers.get("origin")
+            if self.check_host and not _host_ok(host):
+                return await self._refuse(scope, receive, send, f"host {host!r} is not allowed")
+            if origin is not None and not self._origin_ok(origin.rstrip("/"), host, scope):
+                return await self._refuse(scope, receive, send, f"origin {origin!r} is not allowed")
+        await self.app(scope, receive, send)
+
+    def _origin_ok(self, origin: str, host: str, scope) -> bool:
+        scheme = "https" if scope.get("scheme") in ("https", "wss") else "http"
+        return bool(self.loopback.fullmatch(origin)) or origin == f"{scheme}://{host}" or origin in extra_origins()
+
+    @staticmethod
+    async def _refuse(scope, receive, send, why: str):
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008, "reason": why})
+            return
+        await PlainTextResponse(why, status_code=403)(scope, receive, send)
+
+
+def create_app(root: Path | None = None, web_dist: Path | None = None, check_host: bool = False) -> FastAPI:
     store = Store(root)
     bridge = pynode.SandboxBridge()
     jobs: JobManager | None = None
@@ -133,7 +191,10 @@ def create_app(root: Path | None = None, web_dist: Path | None = None) -> FastAP
 
     app = FastAPI(title="Weightsmith daemon", version="0.1.0", lifespan=lifespan)
     app.state.store = store
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    # cross-origin reads only for a canvas on this machine (a remote GPU daemon, F6) or the listed origins
+    app.add_middleware(CORSMiddleware, allow_origin_regex=LOOPBACK_ORIGIN, allow_origins=extra_origins(),
+                       allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(OriginGuard, check_host=check_host)
 
     def jm() -> JobManager:
         assert jobs is not None
