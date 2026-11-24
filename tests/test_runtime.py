@@ -322,3 +322,20 @@ def test_other_sites_cannot_drive_the_daemon(tmp_path, monkeypatch):
         assert _host_ok(host) is ok, host
     with TestClient(create_app(tmp_path / "ws2", web_dist=tmp_path / "nodist", check_host=True), base_url="http://evil.example") as c:
         assert c.get("/api/health").status_code == 403
+
+
+def test_grad_accum_matches_one_big_batch(client):
+    """4 × 2 accumulated micro-batches take the same SGD steps as batches of 8, and count steps per window."""
+    def losses(**train):
+        job = tiny_classifier(epochs=1, shuffle=False, log_every=1, grad_clip=None, optimizer={"name": "sgd", "lr": 0.5, "momentum": 0.0},
+                              scheduler={"name": "constant"}, **train)
+        job["data"]["n"] = 40  # 36 train samples: 4 windows of 8 and a short last one of 4
+        rec = submit(client, job)
+        assert wait(client, rec["id"])["status"] == "completed"
+        evs = client.get(f"/api/runs/{rec['id']}/events", params={"types": "metric,status"}).json()
+        total = next(e["total_steps"] for e in evs if e["type"] == "status" and "total_steps" in e)
+        return total, [e["loss"] for e in evs if e["type"] == "metric"]
+
+    big, accumulated = losses(batch_size=8), losses(batch_size=4, grad_accum=2)
+    assert big[0] == accumulated[0] == 5
+    assert accumulated[1] == pytest.approx(big[1], rel=1e-5)

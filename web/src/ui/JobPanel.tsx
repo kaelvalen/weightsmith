@@ -526,6 +526,7 @@ function TrainingPanel() {
         <TrainField k="epochs" />
         <TrainField k="max_steps" />
         <TrainField k="batch_size" label="batch" />
+        <TrainField k="grad_accum" label="grad accum" />
       </Section>
       <Section title="Optimiser">
         <TrainSelect k="name" path="optimizer" label="optimizer" options={["adamw", "adam", "sgd"]} />

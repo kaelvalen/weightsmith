@@ -121,10 +121,13 @@ def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
         params = [{"params": [p for n, p in named if not n.endswith("lora_B")]}, {"params": b, "lr": lr * cfg["b_lr_mult"]}]
         params = [g for g in params if g["params"]]
         log(f"optimizer: LoRA+, {len(b)} lora_B tensors at {cfg['b_lr_mult']}× lr")
+    # one fused kernel for the whole update when every trained tensor is on CUDA
+    flat = [p for g in params for p in (g["params"] if isinstance(g, dict) else [g])]
+    fused = all(p.is_cuda and p.is_floating_point() for p in flat)
     if name == "adamw":
-        return torch.optim.AdamW(params, lr=lr, weight_decay=wd, betas=tuple(cfg.get("betas", (0.9, 0.999))))
+        return torch.optim.AdamW(params, lr=lr, weight_decay=wd, betas=tuple(cfg.get("betas", (0.9, 0.999))), fused=fused)
     if name == "adam":
-        return torch.optim.Adam(params, lr=lr, weight_decay=wd)
+        return torch.optim.Adam(params, lr=lr, weight_decay=wd, fused=fused)
     if name == "sgd":
         return torch.optim.SGD(params, lr=lr, weight_decay=wd, momentum=cfg.get("momentum", 0.9))
     raise ValueError(f"unknown optimizer {name!r}")
@@ -404,7 +407,11 @@ def main(argv: list[str] | None = None) -> int:
     train_ds, val_ds = data.build(cfg)
     bs = tc.get("batch_size", 64)
     workers = tc.get("num_workers", 0)
-    val_loader = DataLoader(val_ds, batch_size=bs, shuffle=False, num_workers=workers) if len(val_ds) else None
+    accum = max(int(tc.get("grad_accum") or 1), 1)  # micro-batches per optimizer step
+    pin = device.type == "cuda"  # page-locked host memory: the non_blocking copies below really overlap
+    if pin:
+        torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True  # f32 matmuls on tensor cores
+    val_loader = DataLoader(val_ds, batch_size=bs, shuffle=False, num_workers=workers, pin_memory=pin) if len(val_ds) else None
 
     init = cfg.get("init") or {}
     if init.get("weights"):
@@ -430,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
     if tc.get("compile"):
         model = torch.compile(model)
 
-    steps_per_epoch = math.ceil(len(train_ds) / bs) if not tc.get("drop_last") else len(train_ds) // bs
+    batches_per_epoch = math.ceil(len(train_ds) / bs) if not tc.get("drop_last") else len(train_ds) // bs
+    steps_per_epoch = math.ceil(batches_per_epoch / accum)
     epochs = tc.get("epochs", 1)
     total_steps = tc.get("max_steps") or steps_per_epoch * epochs
     opt = make_optimizer(model, tc.get("optimizer", {}))
@@ -480,11 +488,15 @@ def main(argv: list[str] | None = None) -> int:
         for epoch in range(start_epoch, epochs if not tc.get("max_steps") else 10**9):
             g = torch.Generator().manual_seed(tc.get("seed", 0) + epoch)  # same order on resume
             loader = DataLoader(train_ds, batch_size=bs, shuffle=tc.get("shuffle", True), generator=g, num_workers=workers,
-                                drop_last=bool(tc.get("drop_last")))
+                                drop_last=bool(tc.get("drop_last")), pin_memory=pin)
             for i, batch in enumerate(loader):
                 if epoch == start_epoch and i < skip:
                     continue
-                for cmd in control.poll():
+                micro = i % accum
+                # an optimizer step ends after `accum` micro-batches, or at the epoch's last batch
+                last_micro = micro == accum - 1 or i == len(loader) - 1
+                # commands only at a step boundary: a checkpoint never holds half-accumulated gradients
+                for cmd in (control.poll() if micro == 0 else ()):
                     if cmd == "checkpoint":
                         save_checkpoint(ckpt_dir / f"step_{step}.pt", model, opt, sched, scaler, step, epoch, i, cfg)
                     elif cmd == "pause":
@@ -518,12 +530,21 @@ def main(argv: list[str] | None = None) -> int:
                                      "suggestions": ["lower lr", "enable grad_clip", "use precision f32 or bf16"]})
                     state = "failed"
                     return 2
-                opt.zero_grad(set_to_none=True)
+                if micro == 0:
+                    opt.zero_grad(set_to_none=True)
+                    step_loss = 0.0
+                window = min(accum, len(loader) - (i - micro))  # the epoch's last window may be shorter
+                step_loss += loss.detach() / window
                 if scaler is not None:
-                    scaler.scale(loss).backward()
-                    scaler.unscale_(opt)
+                    scaler.scale(loss / window).backward()
                 else:
-                    loss.backward()
+                    (loss / window).backward()
+                samples += next(iter(batch.values())).shape[0]
+                if not last_micro:
+                    continue
+                loss = step_loss  # the mean over the window, for trainscope and the metric
+                if scaler is not None:
+                    scaler.unscale_(opt)
                 trained = [p for p in model.parameters() if p.requires_grad and p.grad is not None]
                 grad_norm = torch.nn.utils.get_total_norm([p.grad for p in trained])  # before clipping
                 spike = None
@@ -547,7 +568,6 @@ def main(argv: list[str] | None = None) -> int:
                 step += 1
                 if spike:
                     emit("spike", step=step, score=float(spike["spike_score"]))
-                samples += next(iter(batch.values())).shape[0]
 
                 if step % log_every == 0 or step == 1 or step >= total_steps:
                     now = time.perf_counter()
