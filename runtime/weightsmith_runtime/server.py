@@ -44,6 +44,13 @@ class PreviewBody(BaseModel):
     graph: dict[str, Any] | None = None
 
 
+class EstimateBody(BaseModel):
+    graph: dict[str, Any]
+    data: dict[str, Any] = {}
+    train: dict[str, Any] = {}
+    dims: dict[str, int] | None = None  # sizes for symbolic dims (B defaults to the batch size, T to data.length)
+
+
 class DiffBody(BaseModel):
     a: dict[str, Any]
     b: dict[str, Any]
@@ -239,6 +246,18 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
             except Exception as e:  # generated code failed on the meta device
                 smoke = {"ok": False, "issues": [{"node": None, "message": f"{type(e).__name__}: {e}"}]}
         return {"ok": True, "model_py": c.model_py, "line_map": c.line_map, "hash": c.graph_hash, "smoke": smoke, "analysis": a.to_json()}
+
+    @app.post("/api/estimate")
+    async def estimate_endpoint(body: EstimateBody):
+        """FLOPs and memory of one training step, measured on the meta device."""
+        if not analyze(body.graph).ok:
+            return {"ok": False, "error": "the graph has errors"}
+
+        def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                return codegen.estimate({"graph": body.graph, "data": body.data, "train": body.train}, Path(tmp) / "est", body.dims)
+
+        return await asyncio.to_thread(run)
 
     @app.post("/api/data/preview")
     async def data_preview(body: PreviewBody):

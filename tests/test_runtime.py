@@ -339,3 +339,19 @@ def test_grad_accum_matches_one_big_batch(client):
     big, accumulated = losses(batch_size=8), losses(batch_size=4, grad_accum=2)
     assert big[0] == accumulated[0] == 5
     assert accumulated[1] == pytest.approx(big[1], rel=1e-5)
+
+
+def test_estimate_measures_a_training_step(client):
+    job = tiny_classifier(batch_size=32)
+    r = client.post("/api/estimate", json={"graph": job["graph"], "data": job["data"], "train": job["train"]}).json()
+    assert r["ok"], r
+    fc = 2 * 32 * (8 * 16 + 16 * 3)  # multiply-adds of the two Linear layers, forward
+    assert r["flops"]["forward"] == fc
+    assert r["flops"]["step"] == 3 * fc - 2 * 32 * 8 * 16  # backward: weight grads for both, input grad only for fc2
+    assert set(r["flops"]["forward_by_node"]) == {"fc1", "fc2"}
+    params = 8 * 16 + 16 + 16 * 3 + 3
+    m = r["memory"]
+    assert (m["weights"], m["grads"], m["optimizer"]) == (4 * params, 4 * params, 8 * params)
+    assert m["activations"] > 0 and m["total"] == sum(m[k] for k in ("weights", "grads", "optimizer", "activations"))
+    bad = {**job["graph"], "edges": job["graph"]["edges"][:-1]}
+    assert client.post("/api/estimate", json={"graph": bad}).json()["ok"] is False

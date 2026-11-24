@@ -255,3 +255,111 @@ def smoke_test(model_py: str, compiled: Compiled, graph: ir.Graph, workdir: Path
     result["trainable"] = sum(p.numel() for p in model.parameters() if p.requires_grad)
     shutil.rmtree(workdir, ignore_errors=True)
     return result
+
+
+# --------------------------------------------------------------- budget
+
+_CLASS_LOSSES = {"CrossEntropy", "NLL", "Focal"}  # targets are class indices: the prediction without its last dim
+_OPT_STATE_BYTES = {"adamw": 8, "adam": 8, "sgd": 4}  # fp32 state per trained parameter (Adam: m and v; SGD: momentum)
+
+
+def estimate(job: dict[str, Any], workdir: Path, dims: dict[str, int] | None = None) -> dict[str, Any]:
+    """FLOPs and memory of one training step, measured, not modelled.
+
+    The model is built on the meta device and one step (forward + backward) runs under
+    FlopCounterMode, with saved_tensors_hooks counting what autograd keeps for the backward pass.
+    Nothing is allocated, so a 70B model costs the same to estimate as a tiny one.
+    """
+    import torch
+    from torch.utils.flop_counter import FlopCounterMode
+
+    job = normalize_job(job)
+    graph, data, tc = job["graph"], job["data"], job["train"]
+    compiled = compile_graph(graph)
+    workdir.mkdir(parents=True, exist_ok=True)
+    path = workdir / "model.py"
+    path.write_text(compiled.model_py)
+    mod = _load_module(path, f"ws_estimate_{compiled.graph_hash[:8]}")
+    bs = int(tc.get("batch_size") or 1)
+    probe = {"B": bs, "T": int(data.get("length") or data.get("max_length") or 128), **(dims or {})}
+    nodes = ir.node_index(graph)
+    dtypes = {"f32": torch.float32, "f16": torch.float16, "bf16": torch.bfloat16, "i64": torch.long, "i32": torch.int32, "bool": torch.bool}
+    saved = [0]
+    try:
+        with torch.device("meta"):
+            model = mod.Model().train()
+            params = {id(p) for p in model.parameters()}
+
+            def pack(t):
+                base = t._base if t._base is not None else t
+                if id(t) not in params and id(base) not in params:  # weights are counted once, below
+                    saved[0] += t.numel() * t.element_size()
+                return t
+
+            kwargs = {}
+            for field, nid in compiled.inputs.items():
+                p = expand_defaults("Input", nodes[nid].get("params", {}))
+                kwargs[field] = torch.zeros(concrete(compiled.analysis.ports[f"{nid}.out"].shape, probe), dtype=dtypes[p["dtype"]])
+            kwargs |= _fake_targets(compiled, graph, probe, kwargs)
+            # forward and backward counted apart: modules own their forward ops, backward is only a total
+            counter, backward = FlopCounterMode(display=False), FlopCounterMode(display=False, depth=0)
+            with counter, torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+                out = model(**kwargs)
+            if "loss" in out and out["loss"].requires_grad:
+                with backward:
+                    out["loss"].backward()
+    except Exception as e:  # noqa: BLE001 - a graph that cannot run on meta (e.g. a Python node) gets a reason, not a 500
+        shutil.rmtree(workdir, ignore_errors=True)
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    shutil.rmtree(workdir, ignore_errors=True)
+
+    attr_to_node = {py_name(n["id"]): n["id"] for n in graph["nodes"]}
+    counts = {k: int(sum(ops.values())) for k, ops in counter.get_flop_counts().items()}
+    by_node: dict[str, int] = {}
+    for attr, nid in attr_to_node.items():
+        if f"Model.{attr}" in counts:  # counts are inclusive: a module's total holds its children's
+            by_node[nid] = counts[f"Model.{attr}"]
+        else:  # a ModuleList (untied repeats) is never called itself: sum its blocks
+            blocks = [v for k, v in counts.items() if k.startswith(f"Model.{attr}.") and k.count(".") == 2]
+            if blocks:
+                by_node[nid] = sum(blocks)
+    frozen_bytes = {"bf16": 2, "f16": 2}.get(tc.get("weights_dtype"), 4)
+    weights = sum(p.numel() * (4 if p.requires_grad else frozen_bytes) for p in model.parameters())
+    trained = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    opt = (tc.get("optimizer") or {}).get("name", "adamw").lower()
+    state = trained * _OPT_STATE_BYTES.get(opt, 8)
+    if opt == "sgd" and not (tc.get("optimizer") or {}).get("momentum", 0.9):
+        state = 0
+    # shortcut: activations are measured in f32 and halved for bf16/f16 autocast (norms and softmax stay f32 there),
+    # and grad_checkpointing is not modelled; measure on the device when the margin is thin
+    acts = saved[0] // (2 if tc.get("precision") in ("bf16", "f16") else 1)
+    accum = max(int(tc.get("grad_accum") or 1), 1)
+    forward = counter.get_total_flops()
+    step = forward + backward.get_total_flops()
+    return {
+        "ok": True,
+        "dims": probe,
+        "flops": {"forward": forward, "micro_batch": step, "step": step * accum, "per_sample": step // bs if bs else step,
+                  "forward_by_node": dict(sorted(by_node.items(), key=lambda kv: -kv[1]))},
+        "memory": {"weights": weights, "grads": trained * 4, "optimizer": state, "activations": acts,
+                   "total": weights + trained * 4 + state + acts},
+        "grad_checkpointing": bool(tc.get("grad_checkpointing")),
+    }
+
+
+def _fake_targets(compiled: Compiled, graph: ir.Graph, probe: dict[str, int], given: dict) -> dict[str, Any]:
+    """Zero targets for losses that read a dataset field, shaped from the prediction the loss receives."""
+    import torch
+
+    out: dict[str, Any] = {}
+    for n in graph["nodes"]:
+        p = expand_defaults(n["type"], n.get("params", {}))
+        field = p.get("target_field")
+        if not field or field in given or field in out or field not in compiled.targets:
+            continue
+        pred = next((compiled.analysis.ports[r] for r in compiled.analysis.ports if r.startswith(f"{n['id']}.") and not r.endswith(".loss")), None)
+        if pred is None:
+            continue
+        shape = concrete(pred.shape, probe)
+        out[field] = torch.zeros(shape[:-1], dtype=torch.long) if n["type"] in _CLASS_LOSSES else torch.zeros(shape)
+    return out

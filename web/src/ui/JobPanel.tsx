@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Select } from "./Select";
-import { api, type DataPreview } from "../api/client";
+import { api, type Budget, type DataPreview } from "../api/client";
 import { TYPES } from "../ir/registry";
 import { reshapeInput } from "../ir/smart";
 import { useAnalysis, useIssues, useStore } from "../state/store";
@@ -520,9 +520,70 @@ export function TrainStage() {
   );
 }
 
+const budgetCache = new Map<string, Budget>();
+const fmtFlops = (n: number) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TFLOP` : n >= 1e9 ? `${(n / 1e9).toFixed(2)} GFLOP` : `${(n / 1e6).toFixed(1)} MFLOP`);
+const fmtBytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(0)} MB` : `${(n / 2 ** 10).toFixed(0)} KB`);
+
+/** One training step's FLOPs and memory, measured by the daemon on the meta device (nothing is allocated). */
+function BudgetPanel() {
+  const job = useStore((s) => s.job());
+  const graph = useStore((s) => s.graph());
+  const daemon = useStore((s) => s.daemon);
+  const valid = !useIssues().some((i) => i.severity === "error");
+  const key = JSON.stringify([graph.nodes, graph.edges, graph.subgraphs, job.data, job.train]);
+  const [b, setB] = useState<Budget | undefined>(() => budgetCache.get(key));
+  useEffect(() => {
+    const hit = budgetCache.get(key);
+    if (hit) return setB(hit);
+    setB(undefined);
+    if (daemon !== "online" || !valid) return;
+    const t = setTimeout(() => {
+      api
+        .estimate(graph, job.data, job.train)
+        .then((r) => {
+          budgetCache.set(key, r);
+          setB(r);
+        })
+        .catch((e) => setB({ ok: false, error: e.message ?? String(e) }));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [key, daemon, valid]);
+  const why = daemon !== "online" ? "needs the daemon" : !valid ? "fix the graph's errors first" : !b ? "measuring…" : b.error;
+  if (why || !b?.flops || !b.memory) {
+    return (
+      <Section title="Budget">
+        <p className="m-0 text-small text-muted">{why ?? "no estimate"}</p>
+      </Section>
+    );
+  }
+  const m = b.memory;
+  const top = Object.entries(b.flops.forward_by_node).slice(0, 3);
+  const dims = Object.entries(b.dims ?? {}).map(([k, v]) => `${k}=${v}`).join(" ");
+  return (
+    <Section title="Budget" aside={<span className="text-small text-muted">{dims}</span>}>
+      <Row label="per step" hint="forward + backward of one optimizer step (grad_accum micro-batches)">
+        <span className="text-small">{fmtFlops(b.flops.step)}</span>
+      </Row>
+      <Row label="memory" hint="weights + gradients + optimizer state + saved activations; plus a CUDA workspace on top">
+        <span className="text-small">{fmtBytes(m.total)}</span>
+      </Row>
+      <p className="m-0 mb-1 text-small text-muted">
+        weights {fmtBytes(m.weights)} · grads {fmtBytes(m.grads)} · optimizer {fmtBytes(m.optimizer)} · activations {fmtBytes(m.activations)}
+        {b.grad_checkpointing ? " (before checkpointing)" : ""}
+      </p>
+      {top.length > 0 && (
+        <p className="m-0 text-small text-muted">
+          forward: {top.map(([n, f]) => `${n} ${Math.round((100 * f) / Math.max(b.flops!.forward, 1))}%`).join(" · ")}
+        </p>
+      )}
+    </Section>
+  );
+}
+
 function TrainingPanel() {
   return (
     <>
+      <BudgetPanel />
       <Section title="Schedule">
         <TrainField k="epochs" />
         <TrainField k="max_steps" />
