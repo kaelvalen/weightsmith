@@ -115,6 +115,12 @@ def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
     name = cfg.get("name", "adamw").lower()
     lr = cfg.get("lr", 1e-3)
     wd = cfg.get("weight_decay", 0.0)
+    if cfg.get("b_lr_mult"):  # LoRA+ (RELIC): every lora_B learns at b_lr_mult × lr
+        named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+        b = [p for n, p in named if n.endswith("lora_B")]
+        params = [{"params": [p for n, p in named if not n.endswith("lora_B")]}, {"params": b, "lr": lr * cfg["b_lr_mult"]}]
+        params = [g for g in params if g["params"]]
+        log(f"optimizer: LoRA+, {len(b)} lora_B tensors at {cfg['b_lr_mult']}× lr")
     if name == "adamw":
         return torch.optim.AdamW(params, lr=lr, weight_decay=wd, betas=tuple(cfg.get("betas", (0.9, 0.999))))
     if name == "adam":

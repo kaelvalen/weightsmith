@@ -95,3 +95,14 @@ def test_gate_rejects_over_threshold(imported, tmp_path):
         done = wait(c, rec["id"])
         assert done["status"] == "rejected"
         assert done["summary"]["gate"]["passed"] is False and done["summary"]["gate"]["mean"] > 0
+
+
+def test_lora_plus_puts_every_lora_b_in_its_own_group(imported, tmp_path):
+    job = fact_job(imported, kappa=1e9)
+    job["train"]["optimizer"]["b_lr_mult"] = 8
+    with TestClient(create_app(tmp_path / "ws", web_dist=tmp_path / "x")) as c:
+        rec = c.post("/api/runs", json=job).json()
+        done = wait(c, rec["id"])
+        assert done["status"] == "completed", (done["status"], done["error"])
+        logs = " ".join(e.get("message", "") for e in c.get(f"/api/runs/{rec['id']}/events").json() if e["type"] == "log")
+        assert "LoRA+, 4 lora_B tensors at 8× lr" in logs  # 2 layers × q,v
