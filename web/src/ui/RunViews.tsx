@@ -43,6 +43,7 @@ export function Controls({ run }: { run: RunRecord }) {
   const scope = useStore((s) => s.scope);
   const setActive = (id: string) => useStore.setState({ activeRun: id });
   const watch = useStore((s) => s.watchRun);
+  const hfSource = useStore((s) => (s.project.slug === run.project ? s.project.hf_source : undefined));
   const cmd = async (c: string) => {
     try {
       await api.control(run.id, c);
@@ -85,6 +86,11 @@ export function Controls({ run }: { run: RunRecord }) {
           {run.summary?.trainable < run.summary?.params && (
             <a href={api.exportUrl(run.id, true)} title="fold LoRA into the base weights">
               <button>Export merged</button>
+            </a>
+          )}
+          {hfSource && (
+            <a href={api.exportHfUrl(run.id)} title={`a Hugging Face checkpoint (config and tokenizer of ${hfSource}), LoRA folded in`}>
+              <button>Export to HF</button>
             </a>
           )}
         </>

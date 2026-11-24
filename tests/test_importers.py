@@ -108,3 +108,41 @@ def test_unsupported_family_is_refused(tmp_path):
     (tmp_path / "config.json").write_text('{"model_type": "t5"}')
     with pytest.raises(hf.ImportError_):
         hf.read_config(tmp_path)
+
+
+@pytest.mark.parametrize("family", ["llama", "qwen2", "mistral", "bert", "mpnet", "mamba"])
+def test_export_round_trips_through_transformers(family, tmp_path):
+    """import → change the weights → export: transformers loads the checkpoint and sees the change."""
+    from safetensors.torch import load_file
+
+    torch.manual_seed(0)
+    ref = CASES[family]().eval()
+    src = tmp_path / "hf"
+    ref.save_pretrained(src, safe_serialization=True)
+    res = hf.import_model(src, tmp_path / "out")
+    import json
+
+    from safetensors import safe_open
+
+    state = load_file(res["weights"])
+    with safe_open(res["weights"], "pt") as f:  # a tied tensor is saved once; the others are aliases
+        for k, v in json.loads(f.metadata().get("weightsmith_aliases", "{}")).items():
+            state[k] = state[v]
+    names = hf.export_names(src)
+    changed_ws = next(k for k in sorted(state) if "norm" in k or "LayerNorm" in k or "emb_norm" in k)
+    state[changed_ws] = state[changed_ws] + 1.0  # a "trained" weight
+    out = hf.export_model(state, src, tmp_path / "exported")
+
+    before, after = ref.state_dict(), type(ref).from_pretrained(out).eval().state_dict()
+    assert before.keys() == after.keys()
+    key = next(k for k in after if k == names[changed_ws] or k.endswith("." + names[changed_ws]) or names[changed_ws].endswith("." + k))
+    assert torch.allclose(after[key], before[key] + 1.0)
+    assert [k for k in after if not torch.equal(after[k], before[k])] == [key]  # nothing else moved
+
+
+@pytest.mark.parametrize("family", ["gpt2", "mixtral"])
+def test_export_refuses_transformed_families(family, tmp_path):
+    ref = CASES[family]()
+    ref.save_pretrained(tmp_path / "hf", safe_serialization=True)
+    with pytest.raises(hf.ImportError_, match="not supported"):
+        hf.export_names(tmp_path / "hf")

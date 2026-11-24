@@ -22,6 +22,7 @@ def import_to_project(store: Store, source: str, dtype: str | None = "bf16", nam
         "slug": slug,
         "name": name or source,
         "active": "main",
+        "hf_source": source,  # where export-hf takes the config, key names and tokenizer from
         "description": f"Imported from {source} ({cfg.get('model_type')}): {res['weights']}.",
         "variants": {"main": {"graph": graph, "parent": None, "created": time.time() * 1000,
                               "note": "Pretrained weights; add LoRA (Cmd+K) or freeze nodes before fine-tuning."}},

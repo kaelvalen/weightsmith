@@ -24,6 +24,21 @@ imports it and checks that the generated `model.py` reproduces transformers' out
 (2e-5). Checked by hand on the real Qwen2.5-1.5B-Instruct: same top-1 token, logit
 correlation 0.99989 in bf16, greedy answer "Paris." to "What is the capital of France?".
 
+## Back to Hugging Face
+
+```bash
+uv run weightsmith export-hf <run id> -o ./tuned      # or Runs → Export to HF
+```
+
+writes `model.safetensors` + the source's `config.json` and tokenizer files, LoRA folded into
+the base weights, so `AutoModelForCausalLM.from_pretrained("./tuned")` loads the fine-tuned model.
+The key names come from running the import mapper backwards (it is fed key names instead of
+tensors), so llama, mistral, qwen2, bert, mpnet and mamba map back exactly; gpt2 (fused qkv) and
+mixtral (stacked experts) transform their weights on import and are refused. A graph that no
+longer matches the imported one (a node added or removed) is refused too, naming a tensor that
+has no place in the checkpoint. `tests/test_importers.py` round-trips each family through
+transformers.
+
 Not supported, by design: RoPE variants other than llama3/linear, `head_dim` that differs
 from hidden/heads (Qwen3, Gemma), sliding-window attention (Mistral's window is ignored;
 exact for sequences shorter than the window), vision towers. Adding a family is a builder

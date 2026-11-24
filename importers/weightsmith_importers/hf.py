@@ -371,5 +371,77 @@ def import_model(src: str | Path, out_dir: str | Path, dtype: str | None = None)
     return {"graph": graph, "weights": str(weights), "tokenizer": tokenizer, "config": cfg, "source": str(src)}
 
 
+# ------------------------------------------------------------------ export
+
+
+class _Key(str):
+    """A checkpoint key standing in for its tensor while a mapper runs: any arithmetic on it fails."""
+
+
+def export_names(src: str | Path) -> dict[str, str]:
+    """Weightsmith parameter name → Hugging Face key, by running the import mapper backwards.
+
+    The mapper is fed keys instead of tensors, so a family whose weights are copied one to one on
+    import (llama, mistral, qwen2, bert, mpnet, mamba) maps back exactly. One that transforms them
+    (gpt2's fused qkv, mixtral's stacked experts) would need the inverse transform and is refused.
+    """
+    from safetensors import safe_open
+
+    path = resolve(src)
+    cfg = read_config(path)
+    keys: set[str] = set()
+    for f in sorted(path.glob("*.safetensors")):
+        with safe_open(str(f), "pt") as h:
+            keys |= set(h.keys())
+    if not keys:
+        raise ImportError_(f"no *.safetensors in {path}")
+
+    def get(key: str) -> _Key:
+        if key not in keys:
+            raise ImportError_(f"checkpoint has no tensor {key!r}")
+        return _Key(key)
+
+    names: dict[str, str] = {}
+    try:
+        for dst, v in MAPPERS[cfg["model_type"]](cfg, get, keys):
+            if not isinstance(v, _Key):
+                raise TypeError(dst)
+            names[dst] = str(v)
+    except (TypeError, AttributeError, IndexError):
+        raise ImportError_(f"{cfg['model_type']}: its weights are transformed on import, so export back to Hugging Face is not supported") from None
+    return names
+
+
+def export_model(state: dict[str, Any], src: str | Path, out_dir: str | Path) -> Path:
+    """Write a Hugging Face checkpoint (model.safetensors + config.json + tokenizer) from Weightsmith weights.
+
+    `src` is the model the project was imported from: its config, key names and tokenizer are reused.
+    """
+    import shutil
+
+    from safetensors.torch import save_file
+
+    path = resolve(src)
+    names = export_names(path)
+    missing = sorted(k for k in names if k not in state)
+    if missing:
+        raise ImportError_(f"the weights lack {len(missing)} tensors the checkpoint needs, e.g. {missing[0]!r} (adapters not merged?)")
+    extra = sorted(set(state) - set(names))
+    if extra:
+        raise ImportError_(f"{len(extra)} tensors have no place in the checkpoint, e.g. {extra[0]!r}: the graph differs from the imported one")
+    out: dict[str, Any] = {}
+    for ws, key in names.items():
+        if key in out:  # a tied head reads the embedding on import: one tensor in the checkpoint
+            continue
+        out[key] = state[ws].detach().cpu().contiguous().clone()  # clone: safetensors refuses shared storage
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    save_file(out, str(dest / "model.safetensors"), metadata={"format": "pt"})
+    for f in path.iterdir():  # config, generation config, tokenizer files: everything but the weights
+        if f.is_file() and not f.name.endswith((".safetensors", ".bin", ".pt", ".index.json")) and not f.name.startswith("."):
+            shutil.copy2(f, dest / f.name)
+    return dest
+
+
 def slug(src: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(src).lower()).strip("-")

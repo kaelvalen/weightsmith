@@ -128,6 +128,7 @@ export const api = {
   ablate: (id: string, nodes: string[], adapt: { node: string; index: number }[] = []) =>
     req<RunRecord>("POST", `/api/runs/${id}/ablate`, { nodes, adapt }),
   file: (id: string, name: string) => req<string>("GET", `/api/runs/${id}/files/${name}`),
+  exportHfUrl: (id: string) => `${daemonBase()}/api/runs/${id}/export-hf`,
   exportUrl: (id: string, merge = false) => `${daemonBase()}/api/runs/${id}/export${merge ? "?merge=true" : ""}`,
   patchRun: (id: string, patch: { note?: string; name?: string }) => req<RunRecord>("PATCH", `/api/runs/${id}`, patch),
   generate: (id: string, body: { prompt: string; system?: string; adapters: boolean; max_new_tokens?: number }) =>

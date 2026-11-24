@@ -159,6 +159,31 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_export_hf(args) -> int:
+    """Write a run's weights as a Hugging Face checkpoint directory (LoRA folded in)."""
+    import tempfile
+    import zipfile
+
+    from .jobs import export_hf
+    from .store import Store
+
+    store = Store(Path(args.workspace) if args.workspace else None)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            z = export_hf(store, args.run, Path(tmp) / "hf.zip", args.source)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+        out = Path(args.out)
+        if out.exists() and any(out.iterdir()):
+            print(f"{out} is not empty", file=sys.stderr)
+            return 1
+        out.mkdir(parents=True, exist_ok=True)
+        zipfile.ZipFile(z).extractall(out)
+    print(f"wrote {out}: load it with AutoModelForCausalLM.from_pretrained({str(out)!r})")
+    return 0
+
+
 def cmd_import(args) -> int:
     from .importing import import_to_project
     from .store import Store
@@ -211,6 +236,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dtype", default="bf16", choices=["bf16", "f16", "f32"])
     p.add_argument("--name")
     p.set_defaults(fn=cmd_import)
+
+    p = sub.add_parser("export-hf", help="write a run as a Hugging Face checkpoint (from_pretrained)")
+    p.add_argument("run", help="run id")
+    p.add_argument("-o", "--out", required=True, help="directory to create (must be empty)")
+    p.add_argument("--source", help="the model the project was imported from (default: the project's)")
+    p.set_defaults(fn=cmd_export_hf)
 
     p = sub.add_parser("runs")
     p.add_argument("--project")

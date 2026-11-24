@@ -106,3 +106,22 @@ def test_lora_plus_puts_every_lora_b_in_its_own_group(imported, tmp_path):
         assert done["status"] == "completed", (done["status"], done["error"])
         logs = " ".join(e.get("message", "") for e in c.get(f"/api/runs/{rec['id']}/events").json() if e["type"] == "log")
         assert "LoRA+, 4 lora_B tensors at 8× lr" in logs  # 2 layers × q,v
+
+
+def test_export_hf_folds_lora_into_a_transformers_checkpoint(imported, tmp_path):
+    import io
+    import zipfile
+
+    job = fact_job(imported, kappa=1e9)
+    with TestClient(create_app(tmp_path / "ws", web_dist=tmp_path / "x")) as c:
+        rec = c.post("/api/runs", json=job).json()
+        assert wait(c, rec["id"])["status"] == "completed"
+        assert c.get(f"/api/runs/{rec['id']}/export-hf").status_code == 400  # no project to take the source from
+        r = c.get(f"/api/runs/{rec['id']}/export-hf", params={"source": imported["source"]})
+        assert r.status_code == 200, r.text
+    out = tmp_path / "exported"
+    zipfile.ZipFile(io.BytesIO(r.content)).extractall(out)
+    base = transformers.Qwen2ForCausalLM.from_pretrained(imported["source"]).state_dict()
+    tuned = transformers.Qwen2ForCausalLM.from_pretrained(out).state_dict()
+    moved = {k for k in tuned if not torch.equal(tuned[k], base[k])}
+    assert moved == {f"model.layers.{i}.self_attn.{p}.weight" for i in range(2) for p in ("q_proj", "v_proj")}  # LoRA, merged

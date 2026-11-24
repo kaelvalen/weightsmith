@@ -29,7 +29,7 @@ from weightsmith_codegen.emit import CodegenError, compile_graph
 from weightsmith_core import diff as ir_diff
 from weightsmith_core import ir, pynode, registry, validate
 
-from .jobs import JobManager, export_zip
+from .jobs import JobManager, export_hf, export_zip
 from .store import Store
 
 PROTOCOL = 1
@@ -438,6 +438,22 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
         _run_or_404(rid)
         tmp = Path(tempfile.mkdtemp())
         path = await asyncio.to_thread(export_zip, store, rid, tmp / f"weightsmith-{rid}.zip", merge)
+        import shutil
+
+        return FileResponse(path, filename=path.name, background=BackgroundTask(shutil.rmtree, tmp, True))
+
+    @app.get("/api/runs/{rid}/export-hf")
+    async def export_hf_endpoint(rid: str, source: str | None = None):
+        """A Hugging Face checkpoint of the run (config, tokenizer, model.safetensors), for from_pretrained."""
+        _run_or_404(rid)
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            path = await asyncio.to_thread(export_hf, store, rid, tmp / f"{rid}-hf.zip", source)
+        except (ValueError, FileNotFoundError) as e:  # hf.ImportError_ is a ValueError
+            import shutil
+
+            shutil.rmtree(tmp, True)
+            raise HTTPException(400, str(e))
         import shutil
 
         return FileResponse(path, filename=path.name, background=BackgroundTask(shutil.rmtree, tmp, True))

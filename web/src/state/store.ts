@@ -31,6 +31,8 @@ export interface Project {
   variants: Record<string, Variant>;
   job: Job;
   description?: string;
+  /** the Hugging Face model it was imported from: export-hf reuses its config, key names and tokenizer */
+  hf_source?: string;
 }
 
 interface LogEntry {

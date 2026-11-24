@@ -350,6 +350,37 @@ def merge_adapters(run_dir: Path, graph: ir.Graph) -> tuple[str, dict]:
     return compile_graph(plain).model_py, model.state_dict()
 
 
+def hf_source(store: Store, rid: str) -> str | None:
+    """The Hugging Face model the run's project was imported from, if any."""
+    rec = store.get_run(rid) or {}
+    project = store.load_project(rec["project"]) if rec.get("project") else None
+    return (project or {}).get("hf_source")
+
+
+def export_hf(store: Store, rid: str, dest: Path, source: str | None = None) -> Path:
+    """The run's weights as a Hugging Face checkpoint, LoRA folded in; zipped."""
+    import torch
+
+    from weightsmith_importers import hf
+
+    source = source or hf_source(store, rid)
+    if not source:
+        raise ValueError("no Hugging Face source: the project was not imported (pass source=<repo id or path>)")
+    src = store.run_dir(rid)
+    if not (src / "model.pt").exists():
+        raise ValueError("the run has no final weights (model.pt)")
+    if (src / "adapters.pt").exists():
+        _, state = merge_adapters(src, json.loads((src / "graph.json").read_text()))
+    else:
+        state = torch.load(src / "model.pt", map_location="cpu")
+    stage = dest.parent / f".export-hf-{rid}"
+    shutil.rmtree(stage, ignore_errors=True)
+    hf.export_model(state, source, stage)
+    path = Path(shutil.make_archive(str(dest.with_suffix("")), "zip", stage))
+    shutil.rmtree(stage, ignore_errors=True)
+    return path
+
+
 def export_zip(store: Store, rid: str, dest: Path, merge: bool = False) -> Path:
     """model.py + weights + config.yaml (+ train.py, data.py) as one folder, zipped.
 
