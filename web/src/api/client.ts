@@ -89,8 +89,16 @@ export interface DataPreview {
   error?: string;
   rows?: number;
   capped?: boolean;
-  fields?: { name: string; shape: (number | string)[]; dtype: string; peek: string }[];
+  fields?: {
+    name: string;
+    shape: (number | string)[];
+    dtype: string;
+    peek: string;
+    stats?: { min?: number | null; max?: number | null; unique?: number; nan?: number; inf?: number };
+  }[];
   checks?: { ok: boolean; field: string; message: string; node?: string; have?: number[] }[];
+  samples?: Record<string, string>[];
+  split?: { train: number; val: number; exact: boolean };
 }
 
 export interface Budget {

@@ -44,3 +44,21 @@ def test_reshape_is_fine():
 def test_data_errors_are_reported():
     r = preview({"source": "text", "uri": "/nonexistent.txt"}, None)
     assert not r["ok"] and "nonexistent" in r["error"]
+
+
+def test_samples_stats_and_split():
+    r = preview({"source": "synthetic", "dim": 4, "classes": 3, "n": 1000}, None)
+    assert len(r["samples"]) == 5 and set(r["samples"][0]) == {"x", "y"}
+    st = {f["name"]: f["stats"] for f in r["fields"]}
+    assert st["x"]["nan"] == 0 and st["x"]["inf"] == 0 and st["x"]["min"] < st["x"]["max"]
+    assert st["y"]["unique"] <= 3 and 0 <= st["y"]["min"] <= st["y"]["max"] <= 2
+    assert r["split"] == {"train": 900, "val": 100, "exact": True}
+
+
+def test_stats_count_non_finite():
+    import torch
+
+    from weightsmith_runtime.preview import _stats
+
+    s = _stats(torch.tensor([1.0, float("nan"), float("inf"), -2.0]))
+    assert s == {"min": -2.0, "max": 1.0, "nan": 1, "inf": 1}

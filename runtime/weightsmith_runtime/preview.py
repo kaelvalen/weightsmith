@@ -16,6 +16,7 @@ from weightsmith_codegen.emit import _target_fields
 from weightsmith_core import ir, validate
 from weightsmith_core.registry import expand_defaults
 
+SAMPLES = 5  # rows shown as a table
 ROWS = 512  # enough to see the data, cheap enough to build on every request
 
 _data_mod = None
@@ -43,6 +44,37 @@ def _peek(x) -> str:
         return f"[{head}{', …' if len(flat) > 6 else ''}]  min {x.min().item():.3g} · max {x.max().item():.3g}"
     head = ", ".join(str(v) for v in flat[:8].tolist())
     return f"[{head}{', …' if len(flat) > 8 else ''}]"
+
+
+def _cell(x) -> str:
+    """One sample's field as a short table cell."""
+    if x.ndim == 0:
+        v = x.item()
+        return f"{v:.4g}" if isinstance(v, float) else str(v)
+    flat = x.flatten()
+    fmt = (lambda v: f"{v:.3g}") if x.dtype.is_floating_point else str
+    head = " ".join(fmt(v) for v in flat[:4].tolist())
+    return f"[{head}{' …' if len(flat) > 4 else ''}]"
+
+
+def _stats(x) -> dict[str, Any]:
+    """Compact validation of one field over the loaded rows: range, distinct values, non-finite count."""
+    import torch
+
+    if x.dtype == torch.bool:
+        x = x.to(torch.uint8)
+    if not len(x):
+        return {}
+    if x.dtype.is_floating_point:
+        bad = ~torch.isfinite(x)
+        ok = x[~bad]
+        return {
+            "min": ok.min().item() if ok.numel() else None,
+            "max": ok.max().item() if ok.numel() else None,
+            "nan": int(torch.isnan(x).sum()),
+            "inf": int(torch.isinf(x).sum()),
+        }
+    return {"min": x.min().item(), "max": x.max().item(), "unique": int(torch.unique(x).numel())}
 
 
 def expects(graph: dict) -> tuple[dict[str, dict], list[str]]:
@@ -83,6 +115,8 @@ def preview(data: dict, graph: dict | None) -> dict[str, Any]:
         {"name": k, "shape": list(v.shape[1:]), "dtype": _dtype(v), "peek": _peek(v[0]) if len(v) else ""}
         for k, v in fields.items()
     ]
+    for f, (k, v) in zip(out_fields, fields.items()):
+        f["stats"] = _stats(v)
     checks: list[dict] = []
     if graph is not None:
         inputs, targets = expects(graph)
@@ -110,4 +144,10 @@ def preview(data: dict, graph: dict | None) -> dict[str, Any]:
             else:
                 checks.append({"ok": False, "field": t, "message": f"a loss reads target field {t!r}, the dataset has {', '.join(fields)}"})
     n = len(next(iter(fields.values()))) if fields else 0
-    return {"ok": all(c["ok"] for c in checks), "rows": n, "capped": n >= ROWS, "fields": out_fields, "checks": checks}
+    samples = [{k: _cell(v[i]) for k, v in fields.items()} for i in range(min(SAMPLES, n))]
+    # synthetic data knows its full size; file sources were capped at ROWS, so their total is a lower bound
+    total = int(data.get("n", 4096)) if src == "synthetic" else n
+    val = int(total * (data.get("split") or {}).get("val", 0.1))
+    split = {"train": total - val, "val": val, "exact": src == "synthetic" or n < ROWS}
+    return {"ok": all(c["ok"] for c in checks), "rows": n, "capped": n >= ROWS, "fields": out_fields, "checks": checks,
+            "samples": samples, "split": split}

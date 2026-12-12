@@ -224,22 +224,35 @@ function PreviewPanel({ preview, refresh }: { preview: PreviewState; refresh: ()
       {r?.error && <p className="num m-0 text-small text-error">{r.error}</p>}
       {r?.fields && (
         <>
-          <div className="num grid grid-cols-[auto_auto_1fr] gap-x-3 gap-y-1 text-small">
-            {r.fields.map((f) => (
-              <div key={f.name} className="contents">
-                <span>{f.name}</span>
-                <span className="text-muted">
-                  {f.dtype} [{f.shape.join(", ")}]
-                </span>
-                <span className="truncate text-label text-muted" title={f.peek}>
-                  {f.peek}
-                </span>
-              </div>
-            ))}
-          </div>
-          <p className="num m-0 mt-1 text-label text-muted">
-            {r.capped ? `first ${r.rows} rows` : `${r.rows} rows`} · shapes per sample
-          </p>
+          <DataSummary r={r} />
+          {!!r.samples?.length && (
+            <div className="mt-2 overflow-x-auto">
+              <table className="num w-full border-collapse text-small" data-testid="data-samples">
+                <thead>
+                  <tr className="text-left text-label text-muted">
+                    <th className="py-0.5 pr-3 font-normal">#</th>
+                    {r.fields.map((f) => (
+                      <th key={f.name} className="py-0.5 pr-3 font-normal" title={`${f.dtype} [${f.shape.join(", ")}] per sample`}>
+                        {f.name} <span className="opacity-70">{f.dtype}{f.shape.length ? `[${f.shape.join(",")}]` : ""}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.samples.map((row, i) => (
+                    <tr key={i} className="border-t border-line">
+                      <td className="py-0.5 pr-3 text-muted">{i}</td>
+                      {r.fields!.map((f) => (
+                        <td key={f.name} className="whitespace-nowrap py-0.5 pr-3">
+                          {row[f.name]}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
       {!!r?.checks?.length && (
@@ -254,6 +267,42 @@ function PreviewPanel({ preview, refresh }: { preview: PreviewState; refresh: ()
         </ul>
       )}
     </Section>
+  );
+}
+
+const fmtNum = (v: number | null | undefined) => (v == null ? "—" : Number.isInteger(v) ? String(v) : v.toPrecision(3));
+
+/** Split sizes, then one line per field: range, distinct values for integer fields, non-finite counts. */
+function DataSummary({ r }: { r: DataPreview }) {
+  const sp = r.split;
+  return (
+    <div className="num grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-small">
+      {sp && (
+        <>
+          <span className="text-muted">split</span>
+          <span>
+            {sp.exact ? "" : "≥ "}
+            {sp.train.toLocaleString()} train / {sp.val.toLocaleString()} val
+            <span className="text-muted"> · checked on {r.capped ? `the first ${r.rows}` : r.rows} rows</span>
+          </span>
+        </>
+      )}
+      {r.fields!.map((f) => {
+        const s = f.stats ?? {};
+        const bad = (s.nan ?? 0) + (s.inf ?? 0);
+        return (
+          <div key={f.name} className="contents">
+            <span className="text-muted">{f.name}</span>
+            <span>
+              {fmtNum(s.min)} … {fmtNum(s.max)}
+              {s.unique != null && <span className="text-muted"> · {s.unique} distinct</span>}
+              {s.nan != null &&
+                (bad ? <span style={{ color: "var(--error)" }}> · {s.nan} NaN, {s.inf} Inf</span> : <span className="text-muted"> · finite</span>)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
