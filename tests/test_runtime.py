@@ -393,3 +393,46 @@ def test_health_names_the_workspace(tmp_path):
         h = c.get("/api/health").json()
         assert h["workspace_default"] is False and h["workspace_exists"] is True
         assert h["workspace_label"] == h["workspace"] or h["workspace_label"].startswith("~")
+
+
+def test_daemon_exits_on_sigterm_after_a_page_left_its_status_stream(tmp_path):
+    """A closed page used to leave /ws/status waiting on its queue; uvicorn's shutdown then waited forever
+    and every e2e run left a daemon behind, serving a deleted workspace."""
+    import asyncio
+    import os
+    import signal
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.request
+    from pathlib import Path
+
+    import websockets
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    exe = Path(sys.executable).with_name("weightsmith")
+    p = subprocess.Popen([str(exe), "serve", "--port", str(port)], env={**os.environ, "WEIGHTSMITH_HOME": str(tmp_path)},
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health")
+                break
+            except OSError:
+                time.sleep(0.1)
+
+        async def visit():
+            async with websockets.connect(f"ws://127.0.0.1:{port}/ws/status"):
+                await asyncio.sleep(0.2)
+
+        asyncio.run(visit())
+        time.sleep(0.2)
+        p.send_signal(signal.SIGTERM)
+        p.wait(10)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            raise AssertionError("daemon still running 10 s after SIGTERM")

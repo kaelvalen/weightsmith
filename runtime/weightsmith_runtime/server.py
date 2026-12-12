@@ -492,6 +492,25 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
 
     # --------------------------------------------------------- websockets
 
+    async def until_closed(ws: WebSocket, q: asyncio.Queue, send) -> None:
+        """Forward queue items until the client leaves. Waiting on the queue alone never notices a
+        closed page while nothing is sent, and uvicorn's shutdown waits on that handler forever."""
+        closed = asyncio.ensure_future(ws.receive())
+        try:
+            while True:
+                item = asyncio.ensure_future(q.get())
+                done, _ = await asyncio.wait({item, closed}, return_when=asyncio.FIRST_COMPLETED)
+                if item not in done:
+                    item.cancel()
+                if closed in done:
+                    if closed.result()["type"] == "websocket.disconnect":
+                        return
+                    closed = asyncio.ensure_future(ws.receive())  # a client message: ignored
+                if item in done:
+                    await send(item.result())
+        finally:
+            closed.cancel()
+
     @app.websocket("/ws/runs/{rid}")
     async def ws_run(ws: WebSocket, rid: str, since: int = Query(0)):
         await ws.accept()
@@ -504,11 +523,14 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
             for ev in store.events(rid, since):  # replay what the client missed
                 await ws.send_json(ev)
                 last = ev["seq"]
-            while True:
-                ev = await q.get()
+
+            async def send(ev: dict) -> None:
+                nonlocal last
                 if ev["seq"] > last:
                     await ws.send_json(ev)
                     last = ev["seq"]
+
+            await until_closed(ws, q, send)
         except WebSocketDisconnect:
             pass
         finally:
@@ -520,8 +542,7 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
         q: asyncio.Queue = asyncio.Queue(maxsize=1000)
         jm().status_subs.add(q)
         try:
-            while True:
-                await ws.send_json(await q.get())
+            await until_closed(ws, q, ws.send_json)
         except WebSocketDisconnect:
             pass
         finally:

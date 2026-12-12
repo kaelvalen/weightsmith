@@ -8,7 +8,10 @@ WS=$(mktemp -d)
 (cd web && pnpm exec vite build >/dev/null)
 WEIGHTSMITH_HOME="$WS" uv run weightsmith serve --port "$PORT" >"$WS/daemon.log" 2>&1 &
 DAEMON=$!
-trap 'kill $DAEMON 2>/dev/null; rm -rf "$WS"' EXIT
+# `uv run` does not pass the kill on to the daemon: stop its children too, and on Ctrl-C or a timeout
+# as well, or a daemon outlives its deleted workspace (runs posted to it then vanish)
+trap 'pkill -TERM -P $DAEMON 2>/dev/null; kill $DAEMON 2>/dev/null; rm -rf "$WS"' EXIT
+trap 'exit 130' INT TERM
 for _ in $(seq 50); do curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep 0.2; done
 status=0
 for scenario in web/e2e/canvas.mjs web/e2e/smart.mjs web/e2e/run.mjs web/e2e/scope.mjs; do
