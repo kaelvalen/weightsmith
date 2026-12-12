@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { keepTyping } from "./keys";
+import { keepTyping, shortcut } from "./keys";
 import { RunEvent, RunRecord, api, daemonBase } from "../api/client";
 import { Diagnose } from "../scope/Diagnose";
 import { layersByNode, nodeDrift, spikeSourceNode } from "../scope/nodeHeat";
@@ -178,7 +178,7 @@ function Metrics() {
   const events = useStore((s) => (activeRun ? s.events[activeRun] : undefined));
   const select = useStore((s) => s.select);
   const run = runs.find((r) => r.id === activeRun);
-  if (!activeRun || !run) return <p className="m-0 p-4 text-small text-muted">No run selected. Cmd+Enter runs the current variant.</p>;
+  if (!activeRun || !run) return <p className="m-0 p-4 text-small text-muted">No run selected. {shortcut("Enter", { verbose: true })} runs the current variant.</p>;
   const last = [...(events ?? [])].reverse().find((e) => e.type === "metric");
   const err = run.error ?? [...(events ?? [])].reverse().find((e) => e.type === "error");
   const total = run.summary?.total_steps;

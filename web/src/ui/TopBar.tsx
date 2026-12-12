@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Select } from "./Select";
 import { useIssues, useStore } from "../state/store";
 import { Field } from "./Inspector";
+import { shortcut } from "./keys";
 import { Modal } from "./Modal";
 
 function BranchModal({ from, taken, onClose, onCreate }: { from: string; taken: string[]; onClose: () => void; onCreate: (name: string) => void }) {
@@ -98,7 +99,7 @@ export function TopBar() {
         >
           Validate
         </button>
-        <button className="primary" onClick={run} title="Cmd+Enter" style={live ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}>
+        <button className="primary" onClick={run} title={shortcut("Enter", { verbose: true })} style={live ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}>
           {live ? "● Run" : "Run"}
         </button>
       </span>

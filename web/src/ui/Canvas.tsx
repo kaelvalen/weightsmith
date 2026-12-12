@@ -17,6 +17,7 @@ import { addNode, connect, disconnect, getBody, moveNodes } from "../ir/ops";
 import { dissolve, sizeConsumers } from "../ir/smart";
 import type { Position } from "../ir/types";
 import { useAnalysis, useIssues, useStore } from "../state/store";
+import { isMac, shortcut } from "./keys";
 import { NODE_MIME, TEMPLATE_MIME, addAtCenter, insertTemplate } from "./Library";
 import { NodeData, NodeView } from "./NodeView";
 
@@ -194,7 +195,7 @@ function CanvasInner() {
         notes = ns;
         return sized;
       });
-      if (notes.length) useStore.getState().notify(`${notes.join(", ")} to match ${c.source} · ⌘Z to undo`);
+      if (notes.length) useStore.getState().notify(`${notes.join(", ")} to match ${c.source} · ${shortcut("Z")} to undo`);
     },
     [apply, scope],
   );
@@ -325,12 +326,14 @@ function HintBar() {
   const selection = useStore((s) => s.selection);
   const edges = useStore((s) => s.selectedEdges);
   const scope = useStore((s) => s.scope);
+  const mac = isMac();
+  const del = mac ? "⌫" : "Del";
   let parts: React.ReactNode[];
   if (selection.length === 1)
-    parts = [<>click a library item to add it after <b className="font-medium text-ink">{selection[0]}</b></>, "⌫ delete, chain stays", "Enter edit"];
-  else if (selection.length > 1) parts = ["⌘C copy", "⌘D duplicate", "⌫ delete", "⌘K → Group into a block"];
-  else if (edges.length === 1) parts = ["click a library item to insert it into this connection", "⌫ remove the connection"];
-  else parts = ["click a node to select it", "drag from a port to connect", "⌘K add anything", "? help"];
+    parts = [<>click a library item to add it after <b className="font-medium text-ink">{selection[0]}</b></>, `${del} delete, chain stays`, "Enter edit"];
+  else if (selection.length > 1) parts = [`${shortcut("C", { mac })} copy`, `${shortcut("D", { mac })} duplicate`, `${del} delete`, `${shortcut("K", { mac })} → Group into a block`];
+  else if (edges.length === 1) parts = ["click a library item to insert it into this connection", `${del} remove the connection`];
+  else parts = ["click a node to select it", "drag from a port to connect", `${shortcut("K", { mac })} add anything`, "? help"];
   if (scope) parts.push("Esc leave the block");
   return (
     <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex flex-wrap gap-x-3 text-label text-muted" aria-live="polite">

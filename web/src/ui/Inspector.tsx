@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fixesFor } from "../ir/smart";
-import { keepTyping } from "./keys";
+import { keepTyping, shortcut } from "./keys";
 import { Select } from "./Select";
 import { api } from "../api/client";
 import { adaptDefaults, splitRef, type Issue } from "../ir/analyze";
@@ -573,7 +573,7 @@ function MultiPanel({ ids }: { ids: string[] }) {
         <button onClick={() => setAll((n) => delete n.trainable, "unfreeze selection")}>Unfreeze</button>
         <button onClick={() => window.dispatchEvent(new CustomEvent("ws:command", { detail: "group" }))}>Group into block</button>
       </div>
-      <p className="mt-3 text-small text-muted">Cmd+K for bulk modifiers (LoRA on every attention q/v, every Linear…).</p>
+      <p className="mt-3 text-small text-muted">{shortcut("K", { verbose: true })} for bulk modifiers (LoRA on every attention q/v, every Linear…).</p>
     </div>
   );
 }

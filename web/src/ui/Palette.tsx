@@ -8,6 +8,7 @@ import { dissolve } from "../ir/smart";
 import { CATALOG } from "../ir/registry";
 import { useAnalysis, useStore } from "../state/store";
 import { addAtCenter, insertTemplate } from "./Library";
+import { isMac, shortcut } from "./keys";
 import { Modal } from "./Modal";
 
 interface Command {
@@ -41,14 +42,14 @@ export function useCommands(): Command[] {
       { id: "view:train", label: "Go to Train", hint: "3", run: () => st.setView("train") },
       { id: "view:runs", label: "Go to Runs", hint: "4", run: () => st.setView("runs") },
       { id: "view:diagnose", label: "Go to Diagnose", hint: "5", run: () => st.setView("diagnose") },
-      { id: "run", label: "Run", hint: "⌘↵", run: () => st.run() },
+      { id: "run", label: "Run", hint: shortcut("Enter"), run: () => st.run() },
       { id: "fit", label: "Fit graph to view", hint: "F", run: () => window.dispatchEvent(new CustomEvent("ws:fit")) },
       { id: "minimap", label: "Toggle minimap", hint: "M", run: () => window.dispatchEvent(new CustomEvent("ws:minimap")) },
-      { id: "paste", label: "Paste nodes", hint: "⌘V", run: st.paste },
+      { id: "paste", label: "Paste nodes", hint: shortcut("V"), run: st.paste },
       { id: "edgeshapes", label: "Toggle shapes on edges", run: () => window.dispatchEvent(new CustomEvent("ws:edgeshapes")) },
       { id: "validate", label: "Validate", run: () => st.validateRemote() },
-      { id: "undo", label: "Undo", hint: "⌘Z", run: st.undo },
-      { id: "redo", label: "Redo", hint: "⇧⌘Z", run: st.redo },
+      { id: "undo", label: "Undo", hint: shortcut("Z"), run: st.undo },
+      { id: "redo", label: "Redo", hint: shortcut("Z", { shift: true }), run: st.redo },
       { id: "code", label: "Show generated code", run: () => (st.setView("model"), st.setModelView("code")) },
       { id: "compare", label: "Compare selected runs", run: () => (st.setView("runs"), st.setRunsTab("compare")) },
       {
@@ -101,9 +102,9 @@ export function useCommands(): Command[] {
       { id: "theme", label: "Toggle light/dark", run: () => toggleTheme() },
     ];
     if (st.selection.length) {
-      cmds.push({ id: "copy", label: `Copy ${st.selection.join(", ")}`, hint: "⌘C", run: st.copy });
-      cmds.push({ id: "dup", label: `Duplicate ${st.selection.join(", ")}`, hint: "⌘D", run: st.duplicate });
-      cmds.push({ id: "delete", label: `Delete ${st.selection.join(", ")}`, hint: "⌫", run: () => st.apply("delete", (gr) => dissolve(gr, st.scope, st.selection)) });
+      cmds.push({ id: "copy", label: `Copy ${st.selection.join(", ")}`, hint: shortcut("C"), run: st.copy });
+      cmds.push({ id: "dup", label: `Duplicate ${st.selection.join(", ")}`, hint: shortcut("D"), run: st.duplicate });
+      cmds.push({ id: "delete", label: `Delete ${st.selection.join(", ")}`, hint: isMac() ? "⌫" : "Del", run: () => st.apply("delete", (gr) => dissolve(gr, st.scope, st.selection)) });
       if (!st.scope)
         cmds.push({
           id: "group",

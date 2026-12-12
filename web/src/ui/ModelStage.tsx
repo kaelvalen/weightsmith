@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useStore } from "../state/store";
 import { Canvas } from "./Canvas";
 import { Inspector } from "./Inspector";
+import { shortcut } from "./keys";
 import { Library } from "./Library";
 import { CodeView } from "./RunViews";
 
@@ -42,7 +43,7 @@ export function ModelStage() {
       {library && <Library />}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-8 shrink-0 items-stretch gap-4 border-b border-line px-4 text-small">
-          <button className="link" onClick={toggle} aria-pressed={library} data-tip="Show or hide the node library (⌘K adds nodes too)">
+          <button className="link" onClick={toggle} aria-pressed={library} data-tip={`Show or hide the node library (${shortcut("K")} adds nodes too)`}>
             {library ? "◧ hide library" : "◧ library"}
           </button>
           <span className="my-2 w-px bg-line" aria-hidden />
