@@ -5,6 +5,55 @@ import { useIssues, useStore } from "../state/store";
 import { Field } from "./Inspector";
 import { shortcut } from "./keys";
 import { Modal } from "./Modal";
+import { toggleTheme } from "./Palette";
+
+function DaemonBadge({ daemon }: { daemon: "unknown" | "online" | "offline" }) {
+  if (daemon === "unknown") return null;
+  const online = daemon === "online";
+  return (
+    <span
+      className="num inline-flex items-center gap-1.5 text-label text-muted"
+      title={online ? "local daemon connected" : "start it with: weightsmith serve"}
+    >
+      <span
+        className={`inline-block h-1.5 w-1.5 rounded-full ${online ? "bg-ok" : "bg-muted opacity-50"}`}
+        aria-hidden
+      />
+      {online ? "daemon" : "daemon offline"}
+    </span>
+  );
+}
+
+function ThemeButton() {
+  const [, setTick] = useState(0);
+  const dark =
+    typeof document !== "undefined" &&
+    (document.documentElement.dataset.theme
+      ? document.documentElement.dataset.theme === "dark"
+      : window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  return (
+    <button
+      className="flex w-6 items-center justify-center !px-0 text-muted hover:text-ink"
+      onClick={() => {
+        toggleTheme();
+        setTick((t) => t + 1);
+      }}
+      title={dark ? "Switch to light theme" : "Switch to dark theme"}
+      aria-label="Toggle theme"
+    >
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+        {dark ? (
+          <>
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" />
+          </>
+        ) : (
+          <path d="M13.2 10.2A5.5 5.5 0 0 1 5.8 2.8a5.5 5.5 0 1 0 7.4 7.4Z" />
+        )}
+      </svg>
+    </button>
+  );
+}
 
 function BranchModal({ from, taken, onClose, onCreate }: { from: string; taken: string[]; onClose: () => void; onCreate: (name: string) => void }) {
   const [name, setName] = useState(`${from.replace(/-\d+$/, "")}-2`);
@@ -46,6 +95,7 @@ export function TopBar() {
   const run = useStore((s) => s.run);
   const validateRemote = useStore((s) => s.validateRemote);
   const notify = useStore((s) => s.notify);
+  const setPalette = useStore((s) => s.setPalette);
   const daemon = useStore((s) => s.daemon);
   const local = useStore((s) => s.local);
   const issues = useIssues();
@@ -58,17 +108,23 @@ export function TopBar() {
 
   if (view === "projects")
     return (
-      <header className="flex h-10 shrink-0 items-center gap-6 border-b border-line px-4">
+      <header className="flex h-10 shrink-0 items-center gap-4 border-b border-line bg-surface px-4">
         <span className="flex items-center gap-2 font-medium">
           <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
           Weightsmith
         </span>
-        <span className="num ml-auto text-label text-muted">{daemon === "online" ? "daemon" : daemon === "offline" ? "daemon offline" : ""}</span>
+        <div className="ml-auto flex items-center gap-2.5">
+          <DaemonBadge daemon={daemon} />
+          <button className="num text-label text-muted hover:text-ink" onClick={() => setPalette(true)} title={shortcut("K", { verbose: true })}>
+            {shortcut("K")}
+          </button>
+          <ThemeButton />
+        </div>
       </header>
     );
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-4 border-b border-line px-4">
+    <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
       <button
         className="flex shrink-0 items-center !border-0 !bg-transparent !p-0"
         onClick={() => setView("projects")}
@@ -77,7 +133,7 @@ export function TopBar() {
         <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
       </button>
       <div
-        className="min-w-[208px] shrink-0 text-project leading-6 font-medium [&_input]:h-8 [&_input]:border-transparent [&_input]:px-0 [&_input:focus]:border-accent"
+        className="min-w-[180px] shrink-0 text-project leading-6 font-medium [&_input]:h-8 [&_input]:border-transparent [&_input]:px-0 [&_input:focus]:border-accent"
         style={{ width: `${Math.min(36, Math.max(12, project.name.length + 1))}ch` }}
       >
         <Field value={project.name} onCommit={(v) => v && rename(v)} />
@@ -93,11 +149,13 @@ export function TopBar() {
         </div>
       </div>
       {branching && <BranchModal from={project.active} taken={Object.keys(project.variants)} onClose={() => setBranching(false)} onCreate={(n) => branch(n)} />}
-      <span className="num text-label text-muted" title={daemon === "offline" ? "start it with: weightsmith serve" : ""}>
-        {daemon === "online" ? "daemon" : daemon === "offline" ? "daemon offline" : ""}
-      </span>
+      <DaemonBadge daemon={daemon} />
       <span className="ml-auto flex items-center gap-2">
-        <button className="link !text-[13px]" onClick={() => window.dispatchEvent(new CustomEvent("ws:help"))} title="How Weightsmith works (?)">
+        <button className="num text-label text-muted hover:text-ink" onClick={() => setPalette(true)} title={shortcut("K", { verbose: true })}>
+          {shortcut("K")}
+        </button>
+        <ThemeButton />
+        <button className="link !text-[13px] px-1" onClick={() => window.dispatchEvent(new CustomEvent("ws:help"))} title="How Weightsmith works (?)">
           Help
         </button>
         {errors > 0 && <span className="text-small text-error">{errors} error{errors > 1 ? "s" : ""}</span>}
@@ -111,7 +169,12 @@ export function TopBar() {
         >
           Validate
         </button>
-        <button className="primary" onClick={run} title={shortcut("Enter", { verbose: true })} style={live ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}>
+        <button
+          className="primary"
+          onClick={run}
+          title={shortcut("Enter", { verbose: true })}
+          style={live ? { borderColor: "var(--accent)", background: "var(--accent)", color: "#ffffff" } : undefined}
+        >
           {live ? "● Run" : "Run"}
         </button>
       </span>
