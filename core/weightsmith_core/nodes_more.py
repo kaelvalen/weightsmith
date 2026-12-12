@@ -335,8 +335,16 @@ register(
 # ---------------------------------------------------------------- attention
 
 
+def _head_dim(p: Params) -> int:
+    return p.get("head_dim") or (p["dim"] // p["heads"])
+
+
+def _q_dim(p: Params) -> int:
+    return p["heads"] * _head_dim(p)
+
+
 def _kv_dim(p: Params) -> int:
-    return (p.get("kv_heads") or p["heads"]) * (p["dim"] // p["heads"])
+    return (p.get("kv_heads") or p["heads"]) * _head_dim(p)
 
 
 def _attn_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
@@ -344,12 +352,17 @@ def _attn_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
     _float(x, "in")
     _rank(x, 3, "in", env, "B×T×D")
     _last_dim(x, p["dim"], "in", env, "dim")
-    if p["dim"] % p["heads"]:
-        raise ShapeError(f"dim={p['dim']} is not divisible by heads={p['heads']}", "in")
+    hd = p.get("head_dim")
+    if hd is None:
+        if p["dim"] % p["heads"]:
+            raise ShapeError(f"dim={p['dim']} is not divisible by heads={p['heads']}", "in")
+        hd = p["dim"] // p["heads"]
+    elif hd <= 0:
+        raise ShapeError(f"head_dim={hd} must be positive", "in")
     kv = p.get("kv_heads") or p["heads"]
     if p["heads"] % kv:
         raise ShapeError(f"heads={p['heads']} is not divisible by kv_heads={kv}", "in")
-    if p.get("rope") and (p["dim"] // p["heads"]) % 2:
+    if p.get("rope") and hd % 2:
         raise ShapeError("RoPE needs an even head dimension", "in")
     m = ins.get("mask")
     if m is not None:
@@ -365,14 +378,13 @@ def _attn_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
 
 
 def _attn_weights(p: Params) -> dict[str, int]:
-    d, kvd = p["dim"], _kv_dim(p)
+    d, qd, kvd, hd = p["dim"], _q_dim(p), _kv_dim(p), _head_dim(p)
     w: dict[str, int] = {}
-    for proj, out in (("q_proj", d), ("k_proj", kvd), ("v_proj", kvd), ("o_proj", d)):
-        w[f"{proj}.weight"] = d * out
+    for proj, fin, fout in (("q_proj", d, qd), ("k_proj", d, kvd), ("v_proj", d, kvd), ("o_proj", qd, d)):
+        w[f"{proj}.weight"] = fin * fout
         if (p.get("o_bias", True) if proj == "o_proj" else p.get("bias", True)):
-            w[f"{proj}.bias"] = out
+            w[f"{proj}.bias"] = fout
     if p.get("qk_norm") == "rms":
-        hd = d // p["heads"]
         w["q_norm.weight"] = hd
         w["k_norm.weight"] = hd
     return w
@@ -390,6 +402,7 @@ register(
             "dim": Param(None, "int", required=True),
             "heads": Param(8, "int"),
             "kv_heads": Param(None, "int", doc="Grouped-query attention: key/value heads (defaults to heads)"),
+            "head_dim": Param(None, "int", doc="Per-head dimension (defaults to dim / heads; set when heads × head_dim ≠ dim, e.g. Qwen3)"),
             "causal": Param(False, "bool"),
             "dropout": Param(0.0, "float"),
             "bias": Param(True, "bool", doc="Bias on q/k/v"),
@@ -404,7 +417,7 @@ register(
         },
         _attn_infer,
         _attn_weights,
-        lambda p: {"q_proj": (p["dim"], p["dim"]), "k_proj": (p["dim"], _kv_dim(p)), "v_proj": (p["dim"], _kv_dim(p)), "o_proj": (p["dim"], p["dim"])},
+        lambda p: {"q_proj": (p["dim"], _q_dim(p)), "k_proj": (p["dim"], _kv_dim(p)), "v_proj": (p["dim"], _kv_dim(p)), "o_proj": (_q_dim(p), p["dim"])},
         lambda p: p["dim"],
     )
 )

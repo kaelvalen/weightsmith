@@ -12,7 +12,7 @@ weights (`init.weights`), so adding LoRA and pressing Run fine-tunes the real mo
 
 | Family (`model_type`) | Notes |
 | --- | --- |
-| llama, mistral, qwen2 | GQA, RoPE with llama3/linear scaling, q/k/v bias (qwen2), tied or untied head |
+| llama, mistral, qwen2, qwen3 | GQA, RoPE with llama3/linear scaling, custom `head_dim`, QK-norm (qwen3), q/k/v bias (qwen2), tied or untied head |
 | mixtral | per-expert w1/w2/w3 and the transformers v5 fused layout |
 | gpt2 | Conv1D weights transposed, fused qkv split |
 | bert | token types, pooler, padding mask; MiniLM and other BERT checkpoints |
@@ -33,13 +33,13 @@ uv run weightsmith export-hf <run id> -o ./tuned      # or Runs → Export to HF
 writes `model.safetensors` + the source's `config.json` and tokenizer files, LoRA folded into
 the base weights, so `AutoModelForCausalLM.from_pretrained("./tuned")` loads the fine-tuned model.
 The key names come from running the import mapper backwards (it is fed key names instead of
-tensors), so llama, mistral, qwen2, bert, mpnet and mamba map back exactly; gpt2 (fused qkv) and
+tensors), so llama, mistral, qwen2, qwen3, bert, mpnet and mamba map back exactly; gpt2 (fused qkv) and
 mixtral (stacked experts) transform their weights on import and are refused. A graph that no
 longer matches the imported one (a node added or removed) is refused too, naming a tensor that
 has no place in the checkpoint. `tests/test_importers.py` round-trips each family through
 transformers.
 
-Not supported, by design: RoPE variants other than llama3/linear, `head_dim` that differs
-from hidden/heads (Qwen3, Gemma), sliding-window attention (Mistral's window is ignored;
+Not supported, by design: RoPE variants other than llama3/linear, Gemma-style 4-norm sandwich
+blocks, sliding-window attention (Mistral's window is ignored;
 exact for sequences shorter than the window), vision towers. Adding a family is a builder
 and a key map in `weightsmith_importers/hf.py`, plus a case in the equivalence test.

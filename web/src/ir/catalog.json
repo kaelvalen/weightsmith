@@ -2030,6 +2030,13 @@
      "choices": null,
      "doc": "Grouped-query attention: key/value heads (defaults to heads)"
     },
+    "head_dim": {
+     "default": null,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Per-head dimension (defaults to dim / heads; set when heads \u00d7 head_dim \u2260 dim, e.g. Qwen3)"
+    },
     "causal": {
      "default": false,
      "kind": "bool",

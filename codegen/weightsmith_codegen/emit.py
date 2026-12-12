@@ -148,7 +148,7 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
                 extra += ", o_bias=False"
             if p.get("rope"):
                 extra += f", rope=True, rope_theta={_r(p['rope_theta'])}"
-            extra += _kw(p, "rope_scaling", None) + _kw(p, "qk_norm", "none") + _kw(p, "chunk", 0) + _kw(p, "nope_temp", False) + _kw(p, "softcap", 0.0)
+            extra += _kw(p, "rope_scaling", None) + _kw(p, "qk_norm", "none") + _kw(p, "chunk", 0) + _kw(p, "nope_temp", False) + _kw(p, "softcap", 0.0) + _kw(p, "head_dim", None)
             return (
                 f"Attention({p['dim']}, heads={p['heads']}{extra}, causal={p['causal']}, dropout={_r(p['dropout'])}, bias={p['bias']})",
                 {"Attention"},

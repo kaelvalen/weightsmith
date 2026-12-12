@@ -29,6 +29,9 @@ CASES = {
     "qwen2": lambda: transformers.Qwen2ForCausalLM(_cfg("Qwen2Config", vocab_size=97, hidden_size=32, intermediate_size=48, num_hidden_layers=2,
                                                        num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=64,
                                                        tie_word_embeddings=True)),
+    "qwen3": lambda: transformers.Qwen3ForCausalLM(_cfg("Qwen3Config", vocab_size=97, hidden_size=32, intermediate_size=48, num_hidden_layers=2,
+                                                       num_attention_heads=4, num_key_value_heads=2, head_dim=16, max_position_embeddings=64,
+                                                       tie_word_embeddings=True)),
     "mistral": lambda: transformers.MistralForCausalLM(_cfg("MistralConfig", vocab_size=97, hidden_size=32, intermediate_size=48, num_hidden_layers=2,
                                                            num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=64,
                                                            sliding_window=None, tie_word_embeddings=False)),
@@ -110,7 +113,7 @@ def test_unsupported_family_is_refused(tmp_path):
         hf.read_config(tmp_path)
 
 
-@pytest.mark.parametrize("family", ["llama", "qwen2", "mistral", "bert", "mpnet", "mamba"])
+@pytest.mark.parametrize("family", ["llama", "qwen2", "qwen3", "mistral", "bert", "mpnet", "mamba"])
 def test_export_round_trips_through_transformers(family, tmp_path):
     """import → change the weights → export: transformers loads the checkpoint and sees the change."""
     from safetensors.torch import load_file

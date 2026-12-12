@@ -99,9 +99,10 @@ export function autoSize(g: Graph, scope: string, id: string, fresh = false): [G
     // keep dependent parameters valid
     if (m.type === "Attention" || m.type === "CrossAttention" || m.type === "LinearAttention") {
       const heads = params.heads ?? p.heads ?? 8;
-      if (params.dim % heads) params.heads = largestDivisor(params.dim, heads);
+      if (!(m.type === "Attention" && (params.head_dim ?? p.head_dim)) && params.dim % heads) params.heads = largestDivisor(params.dim, heads);
+      const curHeads = params.heads ?? heads;
       const kv = params.kv_heads;
-      if (kv && params.heads % kv) params.kv_heads = largestDivisor(params.heads, kv);
+      if (kv && curHeads % kv) params.kv_heads = largestDivisor(curHeads, kv);
     }
     if (m.type === "GroupNorm" && params.channels % (params.groups ?? 32)) params.groups = largestDivisor(params.channels, params.groups ?? 32);
     m.params = params;

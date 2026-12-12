@@ -86,17 +86,17 @@ class Attention(nn.Module):
     def __init__(self, dim: int, heads: int, kv_heads: int | None = None, causal: bool = False, dropout: float = 0.0,
                  bias: bool = True, o_bias: bool = True, rope: bool = False, rope_theta: float = 10000.0,
                  rope_scaling: dict | None = None, qk_norm: str = "none", chunk: int = 0, nope_temp: bool = False,
-                 softcap: float = 0.0):
+                 softcap: float = 0.0, head_dim: int | None = None):
         super().__init__()
         self.heads = heads
         self.kv_heads = kv_heads or heads
-        self.head_dim = dim // heads
+        self.head_dim = head_dim or (dim // heads)
         self.causal, self.dropout, self.rope, self.qk_norm = causal, dropout, rope, qk_norm
         self.chunk, self.nope_temp, self.softcap = chunk, nope_temp, softcap
-        self.q_proj = nn.Linear(dim, dim, bias=bias)
+        self.q_proj = nn.Linear(dim, self.heads * self.head_dim, bias=bias)
         self.k_proj = nn.Linear(dim, self.kv_heads * self.head_dim, bias=bias)
         self.v_proj = nn.Linear(dim, self.kv_heads * self.head_dim, bias=bias)
-        self.o_proj = nn.Linear(dim, dim, bias=o_bias)
+        self.o_proj = nn.Linear(self.heads * self.head_dim, dim, bias=o_bias)
         if qk_norm == "rms":
             self.q_norm = nn.RMSNorm(self.head_dim, eps=1e-6)
             self.k_norm = nn.RMSNorm(self.head_dim, eps=1e-6)
@@ -127,7 +127,7 @@ class Attention(nn.Module):
         return x * cos + torch.cat([-x2, x1], dim=-1) * sin
 
     def forward(self, x, bias=None, mask=None):
-        B, T, D = x.shape
+        B, T, _ = x.shape
         q = self.q_proj(x).view(B, T, self.heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).view(B, T, self.kv_heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(x).view(B, T, self.kv_heads, self.head_dim).transpose(1, 2)
@@ -188,7 +188,7 @@ class Attention(nn.Module):
         else:
             y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=causal,
                                                dropout_p=self.dropout if self.training else 0.0)
-        return self.o_proj(y.transpose(1, 2).reshape(B, T, D))
+        return self.o_proj(y.transpose(1, 2).reshape(B, T, self.heads * self.head_dim))
 '''
 
 CROSS_ATTENTION = '''

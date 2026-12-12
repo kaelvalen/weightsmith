@@ -71,7 +71,9 @@ function bn(nd: number): Rules {
   };
 }
 
-const kvDim = (p: P) => (p.kv_heads || p.heads) * (p.dim / p.heads);
+const headDim = (p: P) => p.head_dim || p.dim / p.heads;
+const qDim = (p: P) => p.heads * headDim(p);
+const kvDim = (p: P) => (p.kv_heads || p.heads) * headDim(p);
 const mambaDims = (p: P): [number, number, number] => [p.expand * p.dim, p.dt_rank || Math.ceil(p.dim / 16), p.d_state];
 
 function rnn(gates: number): Rules {
@@ -265,10 +267,16 @@ export const MORE_RULES: Record<string, Rules> = {
       float(x, "in");
       rank(x, 3, "in", env, "B×T×D");
       lastDim(x, p.dim, "in", env, "dim");
-      if (p.dim % p.heads) throw new ShapeError(`dim=${p.dim} is not divisible by heads=${p.heads}`, "in");
+      let hd = p.head_dim;
+      if (hd == null) {
+        if (p.dim % p.heads) throw new ShapeError(`dim=${p.dim} is not divisible by heads=${p.heads}`, "in");
+        hd = p.dim / p.heads;
+      } else if (hd <= 0) {
+        throw new ShapeError(`head_dim=${hd} must be positive`, "in");
+      }
       const kv = p.kv_heads || p.heads;
       if (p.heads % kv) throw new ShapeError(`heads=${p.heads} is not divisible by kv_heads=${kv}`, "in");
-      if (p.rope && (p.dim / p.heads) % 2) throw new ShapeError("RoPE needs an even head dimension", "in");
+      if (p.rope && hd % 2) throw new ShapeError("RoPE needs an even head dimension", "in");
       const m = ins.mask;
       if (m && (m.shape.length !== 2 || !env.unify(m.shape[0], x.shape[0]) || !env.unify(m.shape[1], x.shape[1])))
         throw new ShapeError(`mask must be B×T, got ${fmtShape(env.resolveShape(m.shape))}`, "mask");
@@ -283,19 +291,22 @@ export const MORE_RULES: Record<string, Rules> = {
       return { out: { shape: [...x.shape], dtype: x.dtype } };
     },
     weights: (p) => {
+      const d = p.dim;
+      const qd = qDim(p);
       const kvd = kvDim(p);
+      const hd = headDim(p);
       const w: Record<string, number> = {};
-      for (const [k, out] of [["q_proj", p.dim], ["k_proj", kvd], ["v_proj", kvd], ["o_proj", p.dim]] as [string, number][]) {
-        w[`${k}.weight`] = p.dim * out;
-        if (k === "o_proj" ? (p.o_bias ?? true) : bias(p)) w[`${k}.bias`] = out;
+      for (const [k, fin, fout] of [["q_proj", d, qd], ["k_proj", d, kvd], ["v_proj", d, kvd], ["o_proj", qd, d]] as [string, number, number][]) {
+        w[`${k}.weight`] = fin * fout;
+        if (k === "o_proj" ? (p.o_bias ?? true) : bias(p)) w[`${k}.bias`] = fout;
       }
       if (p.qk_norm === "rms") {
-        w["q_norm.weight"] = p.dim / p.heads;
-        w["k_norm.weight"] = p.dim / p.heads;
+        w["q_norm.weight"] = hd;
+        w["k_norm.weight"] = hd;
       }
       return w;
     },
-    linearTargets: (p) => ({ q_proj: [p.dim, p.dim], k_proj: [p.dim, kvDim(p)], v_proj: [p.dim, kvDim(p)], o_proj: [p.dim, p.dim] }),
+    linearTargets: (p) => ({ q_proj: [p.dim, qDim(p)], k_proj: [p.dim, kvDim(p)], v_proj: [p.dim, kvDim(p)], o_proj: [qDim(p), p.dim] }),
     outFeatures: (p) => p.dim,
   },
   CrossAttention: {

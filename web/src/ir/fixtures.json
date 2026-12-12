@@ -18151,6 +18151,105 @@
   }
  },
  {
+  "name": "node_Attention_head_dim",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       16
+      ],
+      "dtype": "f32"
+     }
+    },
+    {
+     "id": "n",
+     "type": "Attention",
+     "params": {
+      "dim": 16,
+      "heads": 4,
+      "kv_heads": 2,
+      "head_dim": 8,
+      "causal": true,
+      "rope": true,
+      "qk_norm": "rms"
+     }
+    },
+    {
+     "id": "o",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "n.in"
+    ],
+    [
+     "n.out",
+     "o.in"
+    ]
+   ]
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "n.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "n.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "o.in": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      "T",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "n": [
+     1632,
+     1632
+    ],
+    "o": [
+     0,
+     0
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
   "name": "node_Attention_softcap_mask",
   "graph": {
    "schema": 1,
@@ -20657,12 +20756,14 @@
         "dim": "$D",
         "heads": "$H",
         "kv_heads": "$KV",
+        "head_dim": "$head_dim",
         "causal": true,
         "bias": "$qkv_bias",
         "o_bias": false,
         "rope": true,
         "rope_theta": "$theta",
-        "rope_scaling": "$rope_scaling"
+        "rope_scaling": "$rope_scaling",
+        "qk_norm": "$qk_norm"
        }
       },
       {
@@ -20743,7 +20844,9 @@
       "theta": 500000.0,
       "eps": 1e-05,
       "qkv_bias": false,
-      "rope_scaling": null
+      "rope_scaling": null,
+      "head_dim": null,
+      "qk_norm": "none"
      },
      "doc": "Llama-style decoder layer: RMSNorm \u2192 GQA with RoPE \u2192 residual \u2192 RMSNorm \u2192 SwiGLU \u2192 residual."
     }
@@ -29320,12 +29423,14 @@
         "dim": "$D",
         "heads": "$H",
         "kv_heads": "$KV",
+        "head_dim": "$head_dim",
         "causal": true,
         "bias": "$qkv_bias",
         "o_bias": false,
         "rope": true,
         "rope_theta": "$theta",
-        "rope_scaling": "$rope_scaling"
+        "rope_scaling": "$rope_scaling",
+        "qk_norm": "$qk_norm"
        }
       },
       {
@@ -29412,7 +29517,9 @@
        "low_freq_factor": 1.0,
        "high_freq_factor": 4.0,
        "original_max_position_embeddings": 8192
-      }
+      },
+      "head_dim": null,
+      "qk_norm": "none"
      },
      "doc": "Llama-style decoder layer: RMSNorm \u2192 GQA with RoPE \u2192 residual \u2192 RMSNorm \u2192 SwiGLU \u2192 residual."
     }
@@ -29647,12 +29754,14 @@
         "dim": "$D",
         "heads": "$H",
         "kv_heads": "$KV",
+        "head_dim": "$head_dim",
         "causal": true,
         "bias": "$qkv_bias",
         "o_bias": false,
         "rope": true,
         "rope_theta": "$theta",
-        "rope_scaling": "$rope_scaling"
+        "rope_scaling": "$rope_scaling",
+        "qk_norm": "$qk_norm"
        }
       },
       {
@@ -29733,7 +29842,9 @@
       "theta": 1000000.0,
       "eps": 1e-06,
       "qkv_bias": true,
-      "rope_scaling": null
+      "rope_scaling": null,
+      "head_dim": null,
+      "qk_norm": "none"
      },
      "doc": "Llama-style decoder layer: RMSNorm \u2192 GQA with RoPE \u2192 residual \u2192 RMSNorm \u2192 SwiGLU \u2192 residual."
     }

@@ -1,7 +1,7 @@
 """Hugging Face → Weightsmith: graph from config.json, weights from safetensors.
 
 Supported families (the scope is fixed on purpose; see importers/README.md):
-llama, mistral, qwen2, mixtral, gpt2, bert, mpnet, mamba. Each family maps onto the
+llama, mistral, qwen2, qwen3, mixtral, gpt2, bert, mpnet, mamba. Each family maps onto the
 same templates the canvas offers, so an imported model is an ordinary editable graph
 whose parameter names line up with the generated model.py.
 
@@ -23,7 +23,7 @@ from typing import Any
 from weightsmith_core import templates
 from weightsmith_core.templates import Body
 
-FAMILIES = ("llama", "mistral", "qwen2", "mixtral", "gpt2", "bert", "mpnet", "mamba")
+FAMILIES = ("llama", "mistral", "qwen2", "qwen3", "mixtral", "gpt2", "bert", "mpnet", "mamba")
 
 
 class ImportError_(ValueError):
@@ -66,32 +66,39 @@ def _rope(cfg: dict[str, Any]) -> tuple[float, dict | None]:
     return theta, scaling
 
 
-def _head_dim_ok(cfg: dict[str, Any]) -> None:
+def _head_dim(cfg: dict[str, Any]) -> int | None:
     hd = cfg.get("head_dim")
-    if hd and hd * cfg["num_attention_heads"] != cfg["hidden_size"]:
-        raise ImportError_(f"head_dim {hd} ≠ hidden_size / heads; this attention layout is not supported")
+    return hd if hd and hd * cfg["num_attention_heads"] != cfg["hidden_size"] else None
 
 
 # ------------------------------------------------------------------- graphs
 
 
 def _decoder(cfg: dict[str, Any]) -> dict[str, Any]:
-    _head_dim_ok(cfg)
     mt = cfg["model_type"]
     theta, scaling = _rope(cfg)
+    hd = _head_dim(cfg)
     args = {
         "D": cfg["hidden_size"], "H": cfg["num_attention_heads"], "KV": cfg.get("num_key_value_heads") or cfg["num_attention_heads"],
         "F": cfg["intermediate_size"], "theta": theta, "eps": cfg.get("rms_norm_eps", 1e-6),
     }
     if mt == "mixtral":
+        if hd is not None:
+            raise ImportError_(f"head_dim {hd} ≠ hidden_size / heads on mixtral is not supported")
         block = templates.moe_block(**args, E=cfg["num_local_experts"], K=cfg["num_experts_per_tok"])
         name = "mixtral_layer"
         if scaling:
             raise ImportError_("RoPE scaling on mixtral is not supported")
     else:
-        block = templates.llama_block(**args, qkv_bias=mt == "qwen2" or bool(cfg.get("attention_bias")), rope_scaling=scaling)
+        block = templates.llama_block(
+            **args,
+            qkv_bias=mt == "qwen2" or bool(cfg.get("attention_bias")),
+            rope_scaling=scaling,
+            head_dim=hd,
+            qk_norm="rms" if mt == "qwen3" else "none",
+        )
         name = f"{mt}_layer"
-    tied = bool(cfg.get("tie_word_embeddings", mt == "qwen2"))
+    tied = bool(cfg.get("tie_word_embeddings", mt in ("qwen2", "qwen3")))
     return templates._decoder_lm(cfg.get("_name_or_path") or mt, cfg["vocab_size"], cfg["hidden_size"], cfg["num_hidden_layers"],
                                  name, block, tied, cfg.get("rms_norm_eps", 1e-6))
 
@@ -168,7 +175,7 @@ def _set_repeat(g: dict[str, Any], nid: str, n: int) -> None:
 
 def build_graph(cfg: dict[str, Any]) -> dict[str, Any]:
     mt = cfg["model_type"]
-    if mt in ("llama", "mistral", "qwen2", "mixtral"):
+    if mt in ("llama", "mistral", "qwen2", "qwen3", "mixtral"):
         return _decoder(cfg)
     return {"gpt2": _gpt2, "bert": _bert, "mpnet": _mpnet, "mamba": _mamba}[mt](cfg)
 
@@ -203,6 +210,9 @@ def _map_decoder(cfg, get: Get, keys: set[str]) -> Iterator[tuple[str, Any]]:
             yield f"{dst}self_attn.{proj}.weight", get(f"{src}self_attn.{proj}.weight")
             if f"{src}self_attn.{proj}.bias" in keys:
                 yield f"{dst}self_attn.{proj}.bias", get(f"{src}self_attn.{proj}.bias")
+        for norm in ("q_norm", "k_norm"):
+            if f"{src}self_attn.{norm}.weight" in keys:
+                yield f"{dst}self_attn.{norm}.weight", get(f"{src}self_attn.{norm}.weight")
         if cfg["model_type"] == "mixtral":
             moe = src + "block_sparse_moe."
             yield dst + "moe.router.weight", get(moe + "gate.weight")
@@ -304,7 +314,7 @@ def _map_mamba(cfg, get: Get, keys: set[str]) -> Iterator[tuple[str, Any]]:
     yield "lm_head.weight", get("lm_head.weight") if "lm_head.weight" in keys else get(f"{pre}embeddings.weight")
 
 
-MAPPERS = {"llama": _map_decoder, "mistral": _map_decoder, "qwen2": _map_decoder, "mixtral": _map_decoder,
+MAPPERS = {"llama": _map_decoder, "mistral": _map_decoder, "qwen2": _map_decoder, "qwen3": _map_decoder, "mixtral": _map_decoder,
            "gpt2": _map_gpt2, "bert": _map_bert, "mpnet": _map_mpnet, "mamba": _map_mamba}
 
 
@@ -382,7 +392,7 @@ def export_names(src: str | Path) -> dict[str, str]:
     """Weightsmith parameter name → Hugging Face key, by running the import mapper backwards.
 
     The mapper is fed keys instead of tensors, so a family whose weights are copied one to one on
-    import (llama, mistral, qwen2, bert, mpnet, mamba) maps back exactly. One that transforms them
+    import (llama, mistral, qwen2, qwen3, bert, mpnet, mamba) maps back exactly. One that transforms them
     (gpt2's fused qkv, mixtral's stacked experts) would need the inverse transform and is refused.
     """
     from safetensors import safe_open

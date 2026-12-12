@@ -115,12 +115,12 @@ def post_ln_block(rel_bias: bool = False, masked: bool = False, **defaults) -> d
 
 
 def llama_block(**defaults) -> dict[str, Any]:
-    """Llama / Qwen2: RMSNorm, GQA with RoPE, SwiGLU."""
+    """Llama / Qwen2 / Qwen3: RMSNorm, GQA with RoPE, SwiGLU."""
     b = Body()
     b.add("x", "Input", shape=["B", "T", "$D"])
     b.add("input_norm", "RMSNorm", label="input_layernorm", dim="$D", eps="$eps")
-    b.add("self_attn", "Attention", dim="$D", heads="$H", kv_heads="$KV", causal=True, bias="$qkv_bias", o_bias=False, rope=True,
-          rope_theta="$theta", rope_scaling="$rope_scaling")
+    b.add("self_attn", "Attention", dim="$D", heads="$H", kv_heads="$KV", head_dim="$head_dim", causal=True, bias="$qkv_bias", o_bias=False, rope=True,
+          rope_theta="$theta", rope_scaling="$rope_scaling", qk_norm="$qk_norm")
     b.residual("x", "self_attn", "res_attn")
     b.add("post_norm", "RMSNorm", label="post_attention_layernorm", dim="$D", eps="$eps")
     b.add("mlp", "GatedMLP", label="SwiGLU", dim="$D", hidden="$F", act="silu")
@@ -129,7 +129,7 @@ def llama_block(**defaults) -> dict[str, Any]:
     b.chain("x", "input_norm", "self_attn")
     b.chain("res_attn", "post_norm", "mlp")
     b.chain("res_mlp", "out")
-    params = {"D": 2048, "H": 32, "KV": 8, "F": 8192, "theta": 500000.0, "eps": 1e-5, "qkv_bias": False, "rope_scaling": None} | defaults
+    params = {"D": 2048, "H": 32, "KV": 8, "F": 8192, "theta": 500000.0, "eps": 1e-5, "qkv_bias": False, "rope_scaling": None, "head_dim": None, "qk_norm": "none"} | defaults
     return b.block(params, "Llama-style decoder layer: RMSNorm → GQA with RoPE → residual → RMSNorm → SwiGLU → residual.")
 
 

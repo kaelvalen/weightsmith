@@ -203,6 +203,7 @@ def cases() -> list[tuple[str, dict[str, Any]]]:
         ("AdaLN", binary("AdaLN", SEQ, ("B", 6), {"dim": 16, "cond_dim": 6}, ports=("in", "cond"))),
         ("AdaLN_image", binary("AdaLN", ("B", 4, 4, 16), ("B", 6), {"dim": 16, "cond_dim": 6, "zero_init": False}, ports=("in", "cond"))),
         ("Attention_softcap", unary("Attention", SEQ, {"dim": 16, "heads": 4, "causal": True, "softcap": 5.0})),
+        ("Attention_head_dim", unary("Attention", SEQ, {"dim": 16, "heads": 4, "kv_heads": 2, "head_dim": 8, "causal": True, "rope": True, "qk_norm": "rms"})),
         ("Attention_softcap_mask", _g([_inp("x", SEQ), _inp("m", ("B", "T"), "i64", field="mask"),
                                        {"id": "n", "type": "Attention", "params": {"dim": 16, "heads": 4, "softcap": 5.0}}, {"id": "o", "type": "Output"}],
                                       [["x.out", "n.in"], ["m.out", "n.mask"], ["n.out", "o.in"]])),
