@@ -125,6 +125,7 @@ const SOURCE_FIELDS: Record<string, string[]> = {
   imagefolder: ["uri", "size", "mode"],
   sft: ["tokenizer", "records", "uri", "repeat", "system"],
   triplets: ["tokenizer", "records", "uri", "max_length"],
+  preference: ["tokenizer", "records", "uri", "repeat", "system"],
 };
 
 const JSON_FIELDS = new Set(["fields", "records"]);
@@ -152,9 +153,9 @@ function DataPanel() {
             k === "fields"
               ? 'JSON: {"x": ["col1", "col2"], "y": "label"}'
               : k === "records"
-                ? 'JSON list: [{"prompt": "...", "completion": "..."}] (sft) or [{"anchor", "positive", "negative"}] (triplets)'
+                ? 'JSON list: {"prompt", "completion"} (sft), {"prompt", "chosen", "rejected"} (preference), {"anchor", "positive", "negative"} (triplets)'
                 : k === "uri"
-                  ? "path or file:// URI (JSON lines for sft / triplets)"
+                  ? "path or file:// URI (JSON lines for sft, preference, triplets)"
                   : k === "tokenizer"
                     ? "Hugging Face tokenizer name or path"
                     : undefined
@@ -332,7 +333,7 @@ interface PreviewState {
 }
 
 /** Sources that are cheap enough to preview on every change; the rest wait for a click. */
-const AUTO_PREVIEW = new Set(["synthetic", "mnist", "csv", "parquet", "text", "tokens", "sft", "triplets"]);
+const AUTO_PREVIEW = new Set(["synthetic", "mnist", "csv", "parquet", "text", "tokens", "sft", "triplets", "preference"]);
 const previewCache = new Map<string, DataPreview>();
 
 function usePreview(): [PreviewState, () => void] {

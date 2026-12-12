@@ -252,24 +252,45 @@ def _sft(cfg: dict) -> dict[str, torch.Tensor]:
     prompt and the padding, so CrossEntropy (ignore_index -100) scores the answer alone.
     """
     tok = tokenizer({"data": cfg})
-    xs, ys = [], []
-    for r in _records(cfg):
-        sys_msg = r.get("system", cfg.get("system"))
-        msgs = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + [{"role": "user", "content": r["prompt"]}]
-        prompt = _ids(tok.apply_chat_template(msgs, add_generation_prompt=True))
-        full = _ids(tok.apply_chat_template(msgs + [{"role": "assistant", "content": r["completion"]}]))
-        labels = [-100] * len(prompt) + full[len(prompt) :]
-        xs.append(full[:-1])
-        ys.append(labels[1:])
-    width = max(len(x) for x in xs)
-    pad = tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0)
-    x = torch.full((len(xs), width), pad, dtype=torch.long)
-    y = torch.full((len(xs), width), -100, dtype=torch.long)
-    for i, (a, b) in enumerate(zip(xs, ys)):
-        x[i, : len(a)] = torch.tensor(a)
-        y[i, : len(b)] = torch.tensor(b)
+    pairs = [_chat_answer(tok, r, cfg, r["completion"]) for r in _records(cfg)]
+    x, y = _padded(tok, pairs)
     repeat = cfg.get("repeat", 1)  # e.g. 16 passes over the same pairs, in order
     return {"x": x.repeat(repeat, 1), "y": y.repeat(repeat, 1)}
+
+
+def _chat_answer(tok, r: dict, cfg: dict, answer: str) -> tuple[list[int], list[int]]:
+    """(input ids, next-token labels) for a prompt and its answer; -100 on the prompt."""
+    sys_msg = r.get("system", cfg.get("system"))
+    msgs = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + [{"role": "user", "content": r["prompt"]}]
+    prompt = _ids(tok.apply_chat_template(msgs, add_generation_prompt=True))
+    full = _ids(tok.apply_chat_template(msgs + [{"role": "assistant", "content": answer}]))
+    labels = [-100] * len(prompt) + full[len(prompt) :]
+    return full[:-1], labels[1:]
+
+
+def _padded(tok, pairs: list[tuple[list[int], list[int]]]) -> tuple[torch.Tensor, torch.Tensor]:
+    width = max(len(x) for x, _ in pairs)
+    pad = tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0)
+    x = torch.full((len(pairs), width), pad, dtype=torch.long)
+    y = torch.full((len(pairs), width), -100, dtype=torch.long)
+    for i, (a, b) in enumerate(pairs):
+        x[i, : len(a)] = torch.tensor(a)
+        y[i, : len(b)] = torch.tensor(b)
+    return x, y
+
+
+def _preference(cfg: dict) -> dict[str, torch.Tensor]:
+    """Preference pairs for DPO / IPO / SimPO. Records: {prompt, chosen, rejected, system?,
+    ref_chosen?, ref_rejected?} → x, y of B×2×T (chosen first; y is -100 on the prompt and padding),
+    and ref, B×2, when every record carries the reference model's sequence log-probabilities."""
+    tok = tokenizer({"data": cfg})
+    rows = _records(cfg)
+    x, y = _padded(tok, [_chat_answer(tok, r, cfg, r[k]) for r in rows for k in ("chosen", "rejected")])
+    out = {"x": x.view(len(rows), 2, -1), "y": y.view(len(rows), 2, -1)}
+    if all("ref_chosen" in r and "ref_rejected" in r for r in rows):
+        out["ref"] = torch.tensor([[r["ref_chosen"], r["ref_rejected"]] for r in rows], dtype=torch.float32)
+    repeat = cfg.get("repeat", 1)
+    return {k: v.repeat(repeat, *([1] * (v.dim() - 1))) for k, v in out.items()}
 
 
 def _triplets(cfg: dict) -> dict[str, torch.Tensor]:
@@ -293,6 +314,7 @@ SOURCES = {
     "imagefolder": _imagefolder,
     "sft": _sft,
     "triplets": _triplets,
+    "preference": _preference,
 }
 
 
@@ -370,7 +392,7 @@ def fingerprint(cfg: dict) -> str:
         paths = [CACHE / "mnist" / v for v in MNIST_FILES.values()]
         if not all(p.exists() for p in paths):
             _mnist({"limit": 1})
-    elif src in ("csv", "parquet", "text", "tokens") or (src in ("sft", "triplets") and data.get("uri")):
+    elif src in ("csv", "parquet", "text", "tokens") or (src in ("sft", "triplets", "preference") and data.get("uri")):
         paths = [_uri_path(data["uri"])]
     elif src == "imagefolder":
         paths = sorted(p for p in _uri_path(data["uri"]).rglob("*") if p.is_file())

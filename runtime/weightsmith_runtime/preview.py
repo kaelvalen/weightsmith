@@ -171,7 +171,7 @@ def _target_checks(g: dict, fields: dict, inputs: dict) -> list[dict]:
 
 
 # sources cheap enough to load at submit time (nothing is downloaded)
-PREFLIGHT = {"synthetic", "csv", "parquet", "text", "tokens", "sft", "triplets"}
+PREFLIGHT = {"synthetic", "csv", "parquet", "text", "tokens", "sft", "triplets", "preference"}
 
 
 def preflight(data: dict, graph: dict) -> list[dict]:
