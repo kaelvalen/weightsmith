@@ -3,7 +3,7 @@
 // and after in the operation log. Undo/redo replays that log, never canvas state.
 
 import { create } from "zustand";
-import { ApiError, RunEvent, RunRecord, api, streamRun, streamStatus } from "../api/client";
+import { ApiError, Health, RunEvent, RunRecord, api, streamRun, streamStatus } from "../api/client";
 import { Analysis, analyze } from "../ir/analyze";
 import examples from "../ir/examples.json";
 import { Clip, copySelection, ensureLayout, pasteClip } from "../ir/ops";
@@ -66,6 +66,8 @@ interface State {
   local: Analysis;
   remote: { hash: string | null; analysis: any; graphKey: string } | null;
   daemon: "unknown" | "online" | "offline";
+  /** what the connected daemon reported about itself: where its runs are stored */
+  health: Health | null;
   runs: RunRecord[];
   events: Record<string, RunEvent[]>;
   activeRun: string | null;
@@ -191,6 +193,7 @@ export const useStore = create<State>((set, get) => {
     local: analyze(initial.variants[initial.active].graph),
     remote: null,
     daemon: "unknown",
+    health: null,
     runs: [],
     events: {},
     activeRun: null,
@@ -535,8 +538,7 @@ function loadLocal(): Project | null {
 export async function boot() {
   const s = useStore.getState();
   try {
-    await api.health();
-    useStore.setState({ daemon: "online" });
+    useStore.setState({ daemon: "online", health: await api.health() });
   } catch {
     useStore.setState({ daemon: "offline" });
     return;

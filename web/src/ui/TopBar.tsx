@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { daemonBase } from "../api/client";
 import logoUrl from "../../logo.png";
 import { Select } from "./Select";
 import { useIssues, useStore } from "../state/store";
@@ -8,18 +9,31 @@ import { Modal } from "./Modal";
 import { toggleTheme } from "./Palette";
 
 function DaemonBadge({ daemon }: { daemon: "unknown" | "online" | "offline" }) {
+  const health = useStore((s) => s.health);
   if (daemon === "unknown") return null;
   const online = daemon === "online";
+  const where = daemonBase() || location.host;
+  const ws = health?.workspace_label ?? health?.workspace;
+  const gone = online && health?.workspace_exists === false;
+  // the default workspace stays quiet; any other one is named, since runs there are not in ~/.weightsmith
+  const named = online && ws && health?.workspace_default === false;
   return (
     <span
       className="num inline-flex items-center gap-1.5 text-label text-muted"
-      title={online ? "local daemon connected" : "start it with: weightsmith serve"}
+      style={gone ? { color: "var(--error)" } : undefined}
+      title={
+        !online
+          ? "start it with: weightsmith serve"
+          : gone
+            ? `Connected to ${where}, but its workspace ${ws} no longer exists: runs cannot be saved. Restart the daemon.`
+            : `Connected to ${where}; runs and projects are saved in ${ws ?? "its workspace"}`
+      }
     >
       <span
         className={`inline-block h-1.5 w-1.5 rounded-full ${online ? "bg-ok" : "bg-muted opacity-50"}`}
         aria-hidden
       />
-      {online ? "daemon" : "daemon offline"}
+      {!online ? "daemon offline" : gone ? "workspace deleted" : named ? `daemon ${ws}` : "daemon"}
     </span>
   );
 }

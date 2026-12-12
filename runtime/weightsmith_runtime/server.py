@@ -222,7 +222,12 @@ def create_app(root: Path | None = None, web_dist: Path | None = None, check_hos
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "protocol": PROTOCOL, "schema": ir.SCHEMA_VERSION, "workspace": str(store.root)}
+        home = Path.home()
+        return {"ok": True, "protocol": PROTOCOL, "schema": ir.SCHEMA_VERSION, "workspace": str(store.root),
+                # where runs land, as the interface shows it; a temp or deleted workspace is how runs "vanish"
+                "workspace_label": str(store.root).replace(str(home), "~", 1),
+                "workspace_default": store.root.resolve() == (home / ".weightsmith").resolve(),
+                "workspace_exists": store.root.is_dir()}
 
     @app.get("/api/catalog")
     def catalog():

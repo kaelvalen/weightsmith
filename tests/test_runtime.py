@@ -386,3 +386,10 @@ def test_sweep_queues_one_run_per_combination(client):
         assert wait(client, x["id"])["status"] == "completed"
     bad = client.post("/api/sweep", json={**job, "grid": {"node.fc1.out": [16, 5]}, "project": "test"})  # 5 breaks fc2's input
     assert bad.status_code == 422 and "out=5" in bad.json()["detail"]["message"]
+
+
+def test_health_names_the_workspace(tmp_path):
+    with TestClient(create_app(tmp_path / "ws", web_dist=tmp_path / "nodist")) as c:
+        h = c.get("/api/health").json()
+        assert h["workspace_default"] is False and h["workspace_exists"] is True
+        assert h["workspace_label"] == h["workspace"] or h["workspace_label"].startswith("~")

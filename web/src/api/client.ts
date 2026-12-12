@@ -101,6 +101,14 @@ export interface DataPreview {
   split?: { train: number; val: number; exact: boolean };
 }
 
+export interface Health {
+  ok: boolean;
+  workspace: string;
+  workspace_label?: string;
+  workspace_default?: boolean;
+  workspace_exists?: boolean;
+}
+
 export interface Budget {
   ok: boolean;
   error?: string;
@@ -111,7 +119,7 @@ export interface Budget {
 }
 
 export const api = {
-  health: () => req<{ ok: boolean; workspace: string }>("GET", "/api/health"),
+  health: () => req<Health>("GET", "/api/health"),
   validate: (graph: Graph) => req<any>("POST", "/api/validate", { graph }),
   compile: (graph: Graph) => req<any>("POST", "/api/compile", { graph }),
   dataPreview: (data: any, graph?: Graph) => req<DataPreview>("POST", "/api/data/preview", { data, graph }),
