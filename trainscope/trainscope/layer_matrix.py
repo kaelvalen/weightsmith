@@ -10,7 +10,6 @@ import re
 from statistics import median
 from typing import Any
 
-_Z_MAX = 6.0
 _MAD_TO_SIGMA = 1.4826
 
 
@@ -19,10 +18,11 @@ def natural_key(name: str) -> list:
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name)]
 
 
-def _robust_z(x: float, center: float, mad: float) -> float:
-    if mad == 0.0:
-        return 0.0 if x <= center else _Z_MAX
-    return min(max((x - center) / (_MAD_TO_SIGMA * mad), 0.0), _Z_MAX)
+def _robust_z(x: float, center: float, mad: float, std: float = 0.0) -> float:
+    scale = _MAD_TO_SIGMA * mad if mad > 0.0 else std
+    if scale <= 0.0:
+        return 0.0
+    return max((x - center) / scale, 0.0)
 
 
 def build_layer_matrix(
@@ -77,7 +77,9 @@ def build_layer_matrix(
         if base:
             center = median(base)
             mad = median(abs(v - center) for v in base)
-            zs.append([None if v is None else _robust_z(v, center, mad) for v in row])
+            mean = sum(base) / len(base)
+            std = math.sqrt(sum((v - mean) ** 2 for v in base) / len(base))
+            zs.append([None if v is None else _robust_z(v, center, mad, std) for v in row])
         else:
             zs.append([None] * k)
 

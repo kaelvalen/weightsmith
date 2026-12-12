@@ -1,4 +1,4 @@
-from trainscope.layer_matrix import build_layer_matrix, natural_key
+from trainscope.layer_matrix import _robust_z, build_layer_matrix, natural_key
 
 
 def _ramp(n, onset=None):
@@ -31,7 +31,16 @@ def test_baseline_is_pre_spike_and_z_flags_onset():
     m = build_layer_matrix({"a": _ramp(60, onset=40)}, buckets=60, first_spike=45)
     assert m["baseline"] == {"start": 0, "end": 44}
     assert m["z"][0][10] < 3
-    assert m["z"][0][50] == 6.0
+    assert m["z"][0][50] > 6.0  # unclipped: the heatmap caps its colour at 6, the number stays real
+
+
+def test_robust_z_falls_back_to_std_when_mad_is_zero():
+    assert (
+        _robust_z(5.0, 1.0, 0.0, 2.0) == 2.0
+    )  # a flat-ish baseline is scaled by its std, not an epsilon
+    assert _robust_z(5.0, 1.0, 0.0, 0.0) == 0.0  # perfectly constant baseline: no scale, no score
+    assert _robust_z(0.5, 1.0, 1.0) == 0.0  # only upward drift counts
+    assert abs(_robust_z(1.0 + 1.4826 * 10, 1.0, 1.0) - 10.0) < 1e-9  # no ceiling
 
 
 def test_no_spike_uses_first_half():

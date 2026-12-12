@@ -73,8 +73,15 @@ interface State {
   runsTab: RunsTab;
   /** Model stage shows the graph or the generated model.py */
   modelView: "graph" | "code";
-  /** trainscope on the canvas: the run whose recording is shown, node heat (max z) and the spike source */
-  diag: { run: string | null; paint: boolean; heat: Record<string, number>; source: string | null; layers: Record<string, string[]> };
+  /** trainscope on the canvas: the run whose recording is shown, node heat (max z), drift stats and the spike source */
+  diag: {
+    run: string | null;
+    paint: boolean;
+    heat: Record<string, number>;
+    drift: Record<string, { peak_z: number; first_crossing_step: number | null }>;
+    source: string | null;
+    layers: Record<string, string[]>;
+  };
   /** the active run's node profile painted on the canvas (share of step time per node) */
   profPaint: boolean;
   palette: boolean;
@@ -190,7 +197,7 @@ export const useStore = create<State>((set, get) => {
     compare: [],
     runsTab: "metrics",
     modelView: "graph",
-    diag: { run: null, paint: false, heat: {}, source: null, layers: {} },
+    diag: { run: null, paint: false, heat: {}, drift: {}, source: null, layers: {} },
     profPaint: false,
     palette: false,
     notice: null,

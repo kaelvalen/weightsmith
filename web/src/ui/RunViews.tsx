@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { keepTyping } from "./keys";
 import { RunEvent, RunRecord, api, daemonBase } from "../api/client";
 import { Diagnose } from "../scope/Diagnose";
-import { layersByNode, nodeHeat, spikeSourceNode } from "../scope/nodeHeat";
+import { layersByNode, nodeDrift, spikeSourceNode } from "../scope/nodeHeat";
 import { nodeFor } from "../scope/nodeMap";
 import { groupSpikes, spikeBands } from "../scope/spikeCluster";
 import { scopeMulti } from "../scope/api";
@@ -600,12 +600,17 @@ function DiagnoseTab() {
   const [last, setLast] = useState<{ m: LayerMatrix; spike: { from: number; to: number } | null } | null>(null);
   useEffect(() => {
     // the matrix and the module map arrive in either order
-    if (last) setDiag({ heat: nodeHeat(last.m, moduleMap), source: spikeSourceNode(last.m, moduleMap, last.spike), layers: layersByNode(last.m.layers, moduleMap) });
+    if (last) {
+      const drift = nodeDrift(last.m, moduleMap);
+      const heat: Record<string, number> = {};
+      for (const [node, d] of Object.entries(drift)) heat[node] = d.peak_z;
+      setDiag({ heat, drift, source: spikeSourceNode(last.m, moduleMap, last.spike), layers: layersByNode(last.m.layers, moduleMap) });
+    }
   }, [last, moduleMap, setDiag]);
   useEffect(() => {
     setModuleMap({});
     setLast(null);
-    setDiag({ run: activeRun, heat: {}, source: null, layers: {} });
+    setDiag({ run: activeRun, heat: {}, drift: {}, source: null, layers: {} });
     if (!activeRun) return;
     let alive = true;
     // runs from before module_map.json existed simply get no canvas link
@@ -690,8 +695,16 @@ function NodeHeatPanel() {
   const setView = useStore((s) => s.setView);
   const setDiag = useStore((s) => s.setDiag);
   if (!diag?.run) return null;
-  const nodes = Object.keys(diag.layers).sort((a, b) => (diag.heat[b] ?? 0) - (diag.heat[a] ?? 0));
+  const nodes = Object.keys(diag.layers).sort((a, b) => {
+    const za = diag.drift[a]?.peak_z ?? diag.heat[a] ?? 0;
+    const zb = diag.drift[b]?.peak_z ?? diag.heat[b] ?? 0;
+    if (zb !== za) return zb - za;
+    const sa = diag.drift[a]?.first_crossing_step ?? Infinity;
+    const sb = diag.drift[b]?.first_crossing_step ?? Infinity;
+    return sa - sb;
+  });
   const chosen = selection.length === 1 ? selection[0] : null;
+  const fmtZ = (v: number) => (v >= 1000 ? v.toFixed(0) : v.toFixed(1));
   const show = () => {
     setDiag({ paint: true });
     setView("model");
@@ -700,22 +713,25 @@ function NodeHeatPanel() {
   return (
     <aside className="flex min-h-0 flex-col border-l border-line">
       <div className="flex items-center justify-between px-4 pt-2">
-        <span className="text-label text-muted">nodes · peak z of their layers</span>
+        <span className="text-label text-muted">nodes · peak z / 3σ step</span>
         <button className="link text-label" onClick={show}>
           Show on canvas
         </button>
       </div>
       <ul className="m-0 list-none overflow-y-auto p-0 px-4 pt-1 text-small" data-testid="node-heat">
         {nodes.map((id) => {
-          const z = diag.heat[id] ?? 0;
+          const info = diag.drift[id];
+          const z = info?.peak_z ?? diag.heat[id] ?? 0;
+          const step = info?.first_crossing_step ?? null;
           const source = diag.source === id;
           return (
             <li key={id}>
               <button
-                className="grid w-full grid-cols-[1fr_64px_32px] items-center gap-2 py-0.5 text-left"
+                className="grid w-full grid-cols-[1fr_48px_auto] items-center gap-2 py-0.5 text-left"
                 data-node={id}
                 data-source={source || undefined}
                 aria-current={chosen === id}
+                title={step != null ? `peak z ${z.toFixed(1)}, first crossed 3σ at step ${step}` : `peak z ${z.toFixed(1)}`}
                 onClick={() => {
                   const st = useStore.getState();
                   if (st.scope) st.setScope("");
@@ -730,7 +746,10 @@ function NodeHeatPanel() {
                 <span className="h-1.5 bg-line">
                   <span className="block h-full" style={{ width: `${Math.min(100, (z / 6) * 100)}%`, background: "var(--error)" }} />
                 </span>
-                <span className="num text-right text-label text-muted">{z.toFixed(1)}</span>
+                <span className="num whitespace-nowrap text-right text-label text-muted">
+                  {fmtZ(z)}
+                  {step != null ? ` · @${step}` : ""}
+                </span>
               </button>
             </li>
           );
