@@ -8,6 +8,7 @@
     weightsmith diff a.json b.json
     weightsmith export <run id> [--merge]
     weightsmith import Qwen/Qwen2.5-1.5B-Instruct     Hugging Face model → project + weights
+    weightsmith doctor [--json]               check Python, PyTorch/GPU, extras, workspace
 """
 
 from __future__ import annotations
@@ -193,6 +194,17 @@ def cmd_import(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    from .doctor import collect_report, format_report
+
+    report = collect_report(Path(args.workspace) if args.workspace else None)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_report(report))
+    return 0 if report["ok"] else 1
+
+
 def cmd_serve(args) -> int:
     import uvicorn
 
@@ -257,6 +269,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--out")
     p.add_argument("--merge", action="store_true", help="fold LoRA into the base weights")
     p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("doctor", help="check Python, PyTorch/GPU, dependencies, and workspace health")
+    p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.set_defaults(fn=cmd_doctor)
 
     args = ap.parse_args(argv)
     # --workspace may be given before or after the subcommand
