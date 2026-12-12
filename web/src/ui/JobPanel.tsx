@@ -5,7 +5,7 @@ import { TYPES } from "../ir/registry";
 import { reshapeInput } from "../ir/smart";
 import { useAnalysis, useIssues, useStore } from "../state/store";
 import { DiffList } from "./DiffList";
-import { parseGrid } from "./grid";
+import { expandGrid, parseGrid, runSteps } from "./grid";
 import { Field, FixButtons, Row, Section, fmtCount } from "./Inspector";
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number.isNaN(Number(v)) ? v : Number(v));
@@ -560,13 +560,15 @@ export function DataStage() {
 /** Train stage: the settings (left) and the checklist with Run (right). */
 export function TrainStage() {
   const [preview] = usePreview();
+  const [sweep, setSweep] = useState("");
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(320px,480px)_minmax(0,1fr)]">
       <div className="min-h-0 overflow-y-auto border-r border-line">
-        <TrainingPanel />
+        <TrainingPanel sweep={sweep} setSweep={setSweep} />
       </div>
       <div className="min-h-0 max-w-[560px] overflow-y-auto">
         <Readiness preview={preview} />
+        <SweepPreview text={sweep} preview={preview} />
         <p className="m-0 px-4 text-small text-muted">Runs appear in the strip at the bottom while they train; Runs has the curves, Diagnose explains spikes.</p>
       </div>
     </div>
@@ -578,7 +580,7 @@ const fmtFlops = (n: number) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TFLOP` : 
 const fmtBytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(0)} MB` : `${(n / 2 ** 10).toFixed(0)} KB`);
 
 /** One training step's FLOPs and memory, measured by the daemon on the meta device (nothing is allocated). */
-function BudgetPanel() {
+function useBudget(): [Budget | undefined, string | undefined] {
   const job = useStore((s) => s.job());
   const graph = useStore((s) => s.graph());
   const daemon = useStore((s) => s.daemon);
@@ -602,6 +604,11 @@ function BudgetPanel() {
     return () => clearTimeout(t);
   }, [key, daemon, valid]);
   const why = daemon !== "online" ? "needs the daemon" : !valid ? "fix the graph's errors first" : !b ? "measuring…" : b.error;
+  return [b, why];
+}
+
+function BudgetPanel() {
+  const [b, why] = useBudget();
   if (why || !b?.flops || !b.memory) {
     return (
       <Section title="Budget">
@@ -633,9 +640,46 @@ function BudgetPanel() {
   );
 }
 
+/** What a filled Sweep box will queue: the combinations, each run's steps and the total compute at the current per-step budget. */
+function SweepPreview({ text, preview }: { text: string; preview: PreviewState }) {
+  const train = useStore((s) => s.job().train);
+  const [b] = useBudget();
+  const runs = expandGrid(parseGrid(text));
+  if (!runs.length) return null;
+  const rows = preview.result?.split?.train;
+  const steps = rows != null ? runs.map((r) => runSteps(train, rows, r.set)) : null;
+  const total = steps?.reduce((a, v) => a + v, 0);
+  const perStep = b?.flops?.step;
+  // anything but optimizer settings, seed or run length changes the per-step cost itself
+  const costSwept = runs[0].set.some(([p]) => !/^train\.(optimizer\.|scheduler\.|seed$|epochs$|max_steps$)/.test(p));
+  const SHOW = 6;
+  return (
+    <Section title="Sweep preview" aside={<span className="num text-small text-muted">{runs.length} run{runs.length > 1 ? "s" : ""}</span>}>
+      <ol className="num m-0 list-none p-0 text-small" data-testid="sweep-preview">
+        {runs.slice(0, SHOW).map((r, i) => (
+          <li key={i} className="flex justify-between gap-3">
+            <span className="truncate">{r.name}</span>
+            {steps && <span className="text-muted">{steps[i].toLocaleString()} steps</span>}
+          </li>
+        ))}
+        {runs.length > SHOW && <li className="text-muted">+{runs.length - SHOW} more</li>}
+      </ol>
+      <div className="num mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-small">
+        <span className="text-muted">total steps</span>
+        <span>{total != null ? total.toLocaleString() : "load the data preview to count"}</span>
+        <span className="text-muted">total compute</span>
+        <span>
+          {total != null && perStep ? `≈ ${fmtFlops(perStep * total)}` : "needs the budget estimate"}
+          {total != null && perStep && costSwept ? <span className="text-muted"> at the current per-step cost</span> : null}
+        </span>
+      </div>
+      {runs.length > 32 && <p className="m-0 mt-1 text-small text-error">at most 32 runs per sweep</p>}
+    </Section>
+  );
+}
+
 /** One run per combination of a small grid; the runs open side by side in Compare. */
-function SweepPanel() {
-  const [text, setText] = useState("");
+function SweepPanel({ text, setText }: { text: string; setText: (t: string) => void }) {
   const [busy, setBusy] = useState(false);
   const notify = useStore((s) => s.notify);
   const grid = parseGrid(text);
@@ -674,11 +718,11 @@ function SweepPanel() {
   );
 }
 
-function TrainingPanel() {
+function TrainingPanel({ sweep, setSweep }: { sweep: string; setSweep: (t: string) => void }) {
   return (
     <>
       <BudgetPanel />
-      <SweepPanel />
+      <SweepPanel text={sweep} setText={setSweep} />
       <Section title="Schedule">
         <TrainField k="epochs" />
         <TrainField k="max_steps" />
