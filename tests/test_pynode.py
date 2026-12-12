@@ -1,11 +1,8 @@
-import copy
-
 import pytest
-
 from conftest import load_example
 from weightsmith_core import pynode, validate
 
-GOOD = '''
+GOOD = """
 class Gate(nn.Module):
     outputs = ("out", "gate")
     def __init__(self, dim):
@@ -18,9 +15,9 @@ class Gate(nn.Module):
     def infer_shape(inputs):
         x = inputs["x"]
         return {"out": x, "gate": x[:-1]}
-'''
+"""
 
-LIAR = '''
+LIAR = """
 class Liar(nn.Module):
     def __init__(self):
         super().__init__()
@@ -28,7 +25,7 @@ class Liar(nn.Module):
         return x[..., :2]
 def infer_shape(inputs):
     return inputs["x"]
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -87,7 +84,7 @@ def test_memory_example_validates(bridge):
     assert a.ok, a.issues
 
 
-TWO_CLASSES = '''
+TWO_CLASSES = """
 class Helper(nn.Module):
     def __init__(self, dim):
         super().__init__()
@@ -104,7 +101,7 @@ class MyBlock(nn.Module):
     @staticmethod
     def infer_shape(inputs):
         return {"out": inputs["x"]}
-'''
+"""
 
 
 def test_pasted_code_with_stale_class_name(bridge):
@@ -131,3 +128,108 @@ def test_validator_flags_stale_class_name(bridge):
     assert any(i.code == "python_node" and "MyBlock" in i.message for i in a.errors)
     g["nodes"][1]["params"]["class_name"] = "MyBlock"
     assert validate.analyze(g, bridge).ok
+
+
+@pytest.mark.parametrize("bad_code", [
+    "import os\n",
+    "import subprocess\n",
+    "import socket\n",
+    "import pathlib\n",
+    "import ctypes\n",
+    "import shutil\n",
+    "import urllib.request\n",
+    "from os import system\n",
+    "from . import helper\n",
+    "import torch.hub\n",
+    "from torch import hub\n",
+    "import torch.multiprocessing\n",
+    "x = open('/etc/passwd').read()\n",
+    "f = open\n",
+    "eval('1+1')\n",
+    "exec('pass')\n",
+    "compile('pass', 'x', 'exec')\n",
+    "__import__('os')\n",
+    "getattr(object, '__subclasses__')\n",
+    "setattr(object, 'x', 1)\n",
+    "delattr(object, 'x')\n",
+    "globals()\n",
+    "locals()\n",
+    "input()\n",
+    "x = ().__class__.__bases__[0].__subclasses__()\n",
+    "x = (lambda: 0).__globals__\n",
+    "x = __builtins__\n",
+    "torch.load('/tmp/a.pt')\n",
+    "torch.save({}, '/tmp/a.pt')\n",
+])
+def test_safety_scanner_rejects_unsafe_code(bad_code):
+    with pytest.raises(pynode.SafetyError):
+        pynode.check_code(bad_code)
+
+
+def test_safety_scanner_rejects_oversized_code():
+    with pytest.raises(pynode.SafetyError):
+        pynode.check_code("x = 1\n" * (pynode.MAX_CODE_BYTES // 5))
+
+
+def test_safety_scanner_allows_legitimate_pytorch_code(bridge):
+    code = """
+import math
+from typing import Optional
+import torch.nn.functional as F
+
+class ScaledBlock(nn.Module):
+    def __init__(self, dim: int):
+        super().__init__()
+        self.scale = 1.0 / math.sqrt(dim)
+        self.proj = nn.Linear(dim, dim)
+
+    def forward(self, input, mask: Optional[torch.Tensor] = None):
+        self.eval()
+        y = F.silu(self.proj(input)) * self.scale
+        return y
+
+    @staticmethod
+    def infer_shape(inputs):
+        return {"out": inputs["input"]}
+"""
+    pynode.check_code(code)
+    sig = bridge.signature({"code": code, "class_name": "ScaledBlock", "init": {"dim": 8}})
+    assert sig["inputs"] == ["input", "mask"]
+    assert sig["params"] == 8 * 8 + 8
+
+
+def test_unsafe_code_fails_fast_without_spawning_worker():
+    b = pynode.SandboxBridge(timeout=10)
+    try:
+        resp = b.analyze({"code": "import os\nos.system('echo pwn')\n", "class_name": "X"})
+        assert not resp["ok"]
+        assert "SafetyError" in resp["error"]
+        assert b._proc is None
+    finally:
+        b.close()
+
+
+def test_allow_unsafe_opt_out():
+    code = """
+import sys
+
+class SysAware(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.tag = sys.platform
+    def forward(self, x):
+        return x
+    @staticmethod
+    def infer_shape(inputs):
+        return {"out": inputs["x"]}
+"""
+    safe_bridge = pynode.SandboxBridge(timeout=10, allow_unsafe=False)
+    unsafe_bridge = pynode.SandboxBridge(timeout=60, allow_unsafe=True)
+    try:
+        resp = safe_bridge.analyze({"code": code, "class_name": "SysAware"})
+        assert not resp["ok"] and "SafetyError" in resp["error"]
+        sig = unsafe_bridge.signature({"code": code, "class_name": "SysAware"})
+        assert sig["class_name"] == "SysAware"
+    finally:
+        safe_bridge.close()
+        unsafe_bridge.close()
