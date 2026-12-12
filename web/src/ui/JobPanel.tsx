@@ -413,7 +413,7 @@ function Readiness({ preview }: { preview: PreviewState }) {
         <Check ok={daemon === "online"}>{daemon === "online" ? "daemon online" : "daemon offline: weightsmith serve"}</Check>
       </ul>
       <div className="mt-3 flex items-center gap-2">
-        <button className="primary" onClick={run} disabled={!ready}>
+        <button className="primary" onClick={() => run()} disabled={!ready}>
           Run
         </button>
         {view !== "train" && (
@@ -588,6 +588,7 @@ export function TrainStage() {
       <div className="min-h-0 max-w-[560px] overflow-y-auto">
         <Readiness preview={preview} />
         <SweepPreview text={sweep} preview={preview} />
+        <LrFinder />
         <p className="m-0 px-4 text-small text-muted">Runs appear in the strip at the bottom while they train; Runs has the curves, Diagnose explains spikes.</p>
       </div>
     </div>
@@ -654,6 +655,44 @@ function BudgetPanel() {
         <p className="m-0 text-small text-muted">
           forward: {top.map(([n, f]) => `${n} ${Math.round((100 * f) / Math.max(b.flops!.forward, 1))}%`).join(" · ")}
         </p>
+      )}
+    </Section>
+  );
+}
+
+const LR_FIND_STEPS = 200;
+
+/** LR range test: a short run whose lr climbs from 1e-7 to 1; the loss curve suggests where to start. */
+function LrFinder() {
+  const project = useStore((s) => s.project);
+  const runs = useStore((s) => s.runs);
+  const setJob = useStore((s) => s.setJob);
+  const train = useStore((s) => s.job().train);
+  const run = useStore((s) => s.run);
+  const last = runs
+    .filter((r) => r.project === project.slug && r.variant === project.active && r.summary?.lr_find)
+    .sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
+  const found = last?.summary?.lr_find as { suggestion: number | null; lr_at_min?: number } | undefined;
+  const live = runs.some((r) => r.project === project.slug && r.name?.endsWith("lr finder") && ["queued", "preparing", "running"].includes(r.status));
+  const go = () =>
+    run({
+      train: { ...train, max_steps: LR_FIND_STEPS, eval_every: null, early_stop: null, ema: null, scheduler: { name: "lr_find", start: 1e-7, end: 1 } },
+      name: `${project.name} · ${project.active} · lr finder`,
+    });
+  return (
+    <Section title="Learning rate finder" aside={<button className="link text-label" onClick={go} disabled={live}>{live ? "running…" : found ? "run again" : "find"}</button>}>
+      {!found ? (
+        <p className="m-0 text-small text-muted">{LR_FIND_STEPS} steps with the lr rising from 1e-7 to 1; it stops once the loss blows up.</p>
+      ) : found.suggestion == null ? (
+        <p className="m-0 text-small text-muted">Too few steps before the loss diverged to suggest an lr.</p>
+      ) : (
+        <div className="num flex items-baseline gap-3 text-small">
+          <span>suggested lr {found.suggestion.toPrecision(2)}</span>
+          <span className="text-muted">loss lowest at {found.lr_at_min?.toPrecision(2)}</span>
+          <button className="link text-label" onClick={() => setJob("train", { ...train, optimizer: { ...(train.optimizer ?? {}), lr: Number(found.suggestion!.toPrecision(2)) } })}>
+            use it
+          </button>
+        </div>
       )}
     </Section>
   );
@@ -755,6 +794,12 @@ function TrainingPanel({ sweep, setSweep }: { sweep: string; setSweep: (t: strin
         <TrainSelect k="name" path="scheduler" label="schedule" options={["cosine", "linear", "constant"]} />
         <TrainField k="warmup_steps" path="scheduler" label="warmup" />
         <TrainField k="grad_clip" label="grad clip" />
+        <TrainField k="ema" label="EMA decay" />
+      </Section>
+      <Section title="Early stopping">
+        <TrainField k="patience" path="early_stop" label="patience" />
+        <TrainField k="min_delta" path="early_stop" label="min delta" />
+        <p className="m-0 text-small text-muted">Counted in evals (eval every). The best weights are kept as best.pt and restored when it stops.</p>
       </Section>
       <Section title="Runtime">
         <TrainSelect k="precision" options={["bf16", "f16", "f32"]} />

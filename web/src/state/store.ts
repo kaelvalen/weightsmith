@@ -127,7 +127,8 @@ interface State {
   setPalette: (open: boolean) => void;
   notify: (text: string, error?: boolean) => void;
   validateRemote: () => Promise<void>;
-  run: () => Promise<void>;
+  /** train the current variant; a train override and a name make side runs (the lr finder) */
+  run: (opts?: { train?: any; name?: string }) => Promise<void>;
   refreshRuns: () => Promise<void>;
   watchRun: (id: string) => void;
   toggleCompare: (id: string) => void;
@@ -462,7 +463,7 @@ export const useStore = create<State>((set, get) => {
       }
     },
 
-    run: async () => {
+    run: async (opts) => {
       const { project } = get();
       const g = get().graph();
       await get().validateRemote();
@@ -475,7 +476,8 @@ export const useStore = create<State>((set, get) => {
       }
       try {
         const job = get().job();
-        const rec = await api.createRun({ graph: g, data: job.data, train: job.train, init: job.init ?? {}, project: project.slug, variant: project.active, name: `${project.name} · ${project.active}` });
+        const rec = await api.createRun({ graph: g, data: job.data, train: opts?.train ?? job.train, init: job.init ?? {}, project: project.slug,
+          variant: project.active, name: opts?.name ?? `${project.name} · ${project.active}` });
         set({ activeRun: rec.id, runsTab: "metrics" });
         if (rec.existing) get().notify(`run ${rec.id.slice(0, 8)} already exists for this graph, config, data and seed`);
         get().watchRun(rec.id);

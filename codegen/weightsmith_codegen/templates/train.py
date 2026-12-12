@@ -235,6 +235,9 @@ def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
 def make_scheduler(opt: torch.optim.Optimizer, cfg: dict, total_steps: int):
     name = cfg.get("name", "constant")
     warmup = cfg.get("warmup_steps", 0)
+    if name == "lr_find":  # LR range test: start → end, exponentially, over the run
+        base, lo, hi = opt.defaults["lr"], cfg.get("start", 1e-7), cfg.get("end", 1.0)
+        return torch.optim.lr_scheduler.LambdaLR(opt, lambda step: lo * (hi / lo) ** (step / max(1, total_steps - 1)) / base)
 
     def factor(step: int) -> float:
         if warmup and step < warmup:
@@ -453,10 +456,36 @@ def classify(exc: BaseException) -> dict:
 # --------------------------------------------------------------------- loop
 
 
+class LRFind:
+    """The LR range test's loss curve: smoothed, stopped once it diverges, read for a starting lr."""
+
+    def __init__(self, beta: float = 0.9):
+        self.beta, self.avg, self.points, self.best = beta, 0.0, [], math.inf
+
+    def add(self, lr: float, loss: float) -> bool:
+        """Record one step; True once the loss has diverged (the rest of the sweep would teach nothing)."""
+        if not math.isfinite(loss):
+            return True
+        self.avg = self.beta * self.avg + (1 - self.beta) * loss
+        smooth = self.avg / (1 - self.beta ** (len(self.points) + 1))  # debiased: the first steps are not pulled to 0
+        self.points.append((lr, smooth))
+        self.best = min(self.best, smooth)
+        return len(self.points) > 10 and smooth > 4 * self.best
+
+    def result(self) -> dict:
+        if len(self.points) < 5:
+            return {"suggestion": None, "curve": self.points}
+        lr_min = min(self.points, key=lambda p: p[1])[0]
+        stride = max(1, len(self.points) // 100)
+        # a tenth of the lr at the loss minimum: still on the descending slope, clear of the blow-up
+        return {"suggestion": lr_min / 10, "lr_at_min": lr_min, "curve": self.points[::stride]}
+
+
 @torch.no_grad()
 def evaluate(model, loader, device, amp, metrics: dict) -> dict:
     model.eval()
     total, n, correct, count = 0.0, 0, 0, 0
+    nll, tokens = 0.0, 0  # per-position class targets: exact token NLL, for perplexity
     acc = metrics.get("accuracy")
     for batch in loader:
         batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
@@ -471,10 +500,16 @@ def evaluate(model, loader, device, amp, metrics: dict) -> dict:
             keep = target != -100  # prompt and padding positions are not scored
             correct += ((pred == target) & keep).sum().item()
             count += keep.sum().item()
+            if target.ndim >= 2:  # a sequence of class ids: a language model's perplexity is defined
+                logits = out[acc["logits"]].float()
+                nll += torch.nn.functional.cross_entropy(logits.flatten(0, -2), target.flatten(), ignore_index=-100, reduction="sum").item()
+                tokens += keep.sum().item()
     model.train()
     res = {"val_loss": total / max(n, 1)}
     if acc and count:
         res["val_accuracy"] = correct / count
+    if tokens:
+        res["val_perplexity"] = math.exp(min(nll / tokens, 50.0))
     return res
 
 
@@ -575,6 +610,18 @@ def main(argv: list[str] | None = None) -> int:
     ckpt_every = tc.get("checkpoint", {}).get("every_steps")
     clip = tc.get("grad_clip")
     metrics_cfg = cfg.get("metrics", {})
+    raw_model = getattr(model, "_orig_mod", model)
+    ema = None
+    if tc.get("ema"):
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+
+        # shortcut: the average is not in checkpoints, a resumed run restarts it; save it there if resumes matter
+        ema = AveragedModel(raw_model, multi_avg_fn=get_ema_multi_avg_fn(float(tc["ema"])), use_buffers=True)
+        log(f"ema: decay {tc['ema']}, evaluated and saved in place of the raw weights")
+    es = tc.get("early_stop") or {}
+    best_val, best_step, bad_evals = math.inf, None, 0
+    lrf = LRFind() if tc.get("scheduler", {}).get("name") == "lr_find" else None
+    stop_reason = None
 
     # KL to the base model on fixed anchor prompts: the base is this model with adapters off
     klc = tc.get("kl_to_base") or {}
@@ -635,6 +682,9 @@ def main(argv: list[str] | None = None) -> int:
                     kl = kl / len(kl_base)
                     out["kl_to_base"] = kl.detach()
                     loss = loss + klc["lambda"] * kl
+                if not torch.isfinite(loss) and lrf:  # the range test drives lr up until it blows up: that is its end
+                    stop_reason = "lr_find"
+                    break
                 if not torch.isfinite(loss):
                     emit("error", **{"class": "nan", "message": f"loss is {loss.item()} at step {step}", "step": step,
                                      "suggestions": ["lower lr", "enable grad_clip", "use precision f32 or bf16"]})
@@ -674,6 +724,9 @@ def main(argv: list[str] | None = None) -> int:
                     scaler.update()
                 else:
                     opt.step()
+                if ema is not None:
+                    ema.update_parameters(raw_model)
+                lr_used = sched.get_last_lr()[0]
                 sched.step()
                 if prof:
                     try:
@@ -682,6 +735,8 @@ def main(argv: list[str] | None = None) -> int:
                         log(f"profile: off ({type(exc).__name__}: {exc})")
                         prof = None
                 step += 1
+                if lrf and lrf.add(lr_used, float(loss)):
+                    stop_reason = "lr_find"
                 if spike:
                     emit("spike", step=step, score=float(spike["spike_score"]))
 
@@ -701,14 +756,24 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     t_last, samples = now, 0
                 if eval_every and val_loader and step % eval_every == 0:
-                    emit("eval", step=step, **evaluate(model, val_loader, device, amp, metrics_cfg))
+                    res = evaluate(ema.module if ema is not None else model, val_loader, device, amp, metrics_cfg)
+                    emit("eval", step=step, **res)
                     last_eval = step
+                    if es:
+                        if res["val_loss"] < best_val - es.get("min_delta", 0.0):
+                            best_val, best_step, bad_evals = res["val_loss"], step, 0
+                            torch.save((ema.module if ema is not None else raw_model).state_dict(), out_dir / "best.pt")
+                        else:
+                            bad_evals += 1
+                            if bad_evals >= es.get("patience", 5):
+                                log(f"early stop at step {step}: val_loss has not improved for {bad_evals} evals (best {best_val:.4g} at step {best_step})")
+                                stop_reason = "early_stop"
                 if ckpt_every and step % ckpt_every == 0:
                     save_checkpoint(ckpt_dir / f"step_{step}.pt", model, opt, sched, scaler, step, epoch, i + 1, cfg)
-                if step >= total_steps:
+                if step >= total_steps or stop_reason:
                     break
             skip = 0
-            if step >= total_steps:
+            if step >= total_steps or stop_reason:
                 break
     except KeyboardInterrupt:
         state = "stopped"
@@ -733,9 +798,18 @@ def main(argv: list[str] | None = None) -> int:
             prof.finish()
         except Exception as exc:
             log(f"profile: off ({type(exc).__name__}: {exc})")
-    if val_loader and state == "completed" and last_eval != step:
-        emit("eval", step=step, **evaluate(model, val_loader, device, amp, metrics_cfg))
     raw = getattr(model, "_orig_mod", model)
+    if lrf:
+        r = lrf.result()
+        emit("lr_find", **r)
+        log(f"lr finder: suggested lr {r['suggestion']:.3g} (loss lowest at {r['lr_at_min']:.3g})" if r["suggestion"] else "lr finder: too few steps to suggest an lr")
+    if ema is not None:  # from here on (gate, model.pt, adapters, export) the averaged weights are the model
+        raw.load_state_dict(ema.module.state_dict())
+    if stop_reason == "early_stop" and es.get("restore_best", True) and (out_dir / "best.pt").exists():
+        raw.load_state_dict(torch.load(out_dir / "best.pt", map_location=device))
+        log(f"early stop: restored the best weights (step {best_step})")
+    if val_loader and state == "completed" and last_eval != step and not lrf:
+        emit("eval", step=step, **evaluate(model, val_loader, device, amp, metrics_cfg))
     gate = tc.get("gate") or {}
     if state == "completed" and gate.get("prompts"):
         # divergence gate: held-out prompts, adapted vs base, Jeffreys divergence of the next-token distribution

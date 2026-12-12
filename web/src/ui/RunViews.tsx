@@ -198,6 +198,7 @@ function Metrics() {
           {fmtCount(run.summary?.trainable ?? 0)} / {fmtCount(run.summary?.params ?? 0)} trainable
         </span>
         {run.summary?.eval?.val_accuracy !== undefined && <span className="num text-small">val acc {(run.summary.eval.val_accuracy * 100).toFixed(2)}%</span>}
+        {run.summary?.eval?.val_perplexity !== undefined && <span className="num text-small">val ppl {run.summary.eval.val_perplexity.toPrecision(4)}</span>}
         {run.parent && <span className="text-small text-muted">ablation of {short(run.parent)}</span>}
         <Gate gate={run.summary?.gate} />
         <span className="ml-auto">

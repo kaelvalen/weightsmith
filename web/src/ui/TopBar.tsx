@@ -185,7 +185,7 @@ export function TopBar() {
         </button>
         <button
           className="primary"
-          onClick={run}
+          onClick={() => run()}
           title={shortcut("Enter", { verbose: true })}
           style={live ? { borderColor: "var(--accent)", background: "var(--accent)", color: "#ffffff" } : undefined}
         >
