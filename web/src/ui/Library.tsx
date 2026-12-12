@@ -8,7 +8,7 @@ import { useStore } from "../state/store";
 import { viewportCenter } from "./Canvas";
 import { fmtCount } from "./Inspector";
 
-const ORDER = ["io", "layers", "convolution", "pooling", "attention", "sequence", "embedding", "norm", "activation", "math", "structure", "graph", "generative", "loss", "custom"];
+const ORDER = ["io", "layers", "convolution", "pooling", "attention", "sequence", "memory", "embedding", "norm", "activation", "math", "structure", "graph", "audio", "generative", "loss", "custom"];
 const NAMES: Record<string, string> = {
   io: "Input / output",
   layers: "Layers",
@@ -16,12 +16,14 @@ const NAMES: Record<string, string> = {
   pooling: "Pooling & resampling",
   attention: "Attention",
   sequence: "Sequence",
+  memory: "Memory",
   embedding: "Embedding & position",
   norm: "Normalisation",
   activation: "Activation & regularisation",
   math: "Math",
   structure: "Tensor ops",
   graph: "Graph neural nets",
+  audio: "Audio",
   generative: "Generative",
   loss: "Loss",
   custom: "Custom",

@@ -43,7 +43,7 @@ class Analysis:
     order: list[str] = field(default_factory=list)
     signatures: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     losses: list[str] = field(default_factory=list)
-    subgraphs: dict[str, "Analysis"] = field(default_factory=dict)
+    subgraphs: dict[str, Analysis] = field(default_factory=dict)
 
     @property
     def errors(self) -> list[Issue]:
@@ -77,7 +77,7 @@ class Analysis:
 
 
 # integer parameters that may be negative (Python-style indexing from the end)
-SIGNED_PARAMS = frozenset({"dim", "start_dim", "end_dim", "dim0", "dim1", "index", "start", "end", "ignore_index"})
+SIGNED_PARAMS = frozenset({"dim", "start_dim", "end_dim", "dim0", "dim1", "index", "start", "end", "ignore_index", "pad"})
 
 
 class PythonBridge(Protocol):
@@ -430,6 +430,9 @@ def _analyze_body(
         if t.loss and not n.get("disabled"):
             a.losses.append(nid)
         a.params[nid] = _count_params(n, params, t, sub_counts, py_counts.get(nid))
+        if t.name == "Subgraph" and (r := _router_params(params, ins)):
+            a.params[nid].total += r
+            a.params[nid].trainable += 0 if n.get("trainable") is False else r
 
     # resolve every port once more: later unifications may have bound symbols
     for k, v in a.ports.items():
@@ -444,8 +447,9 @@ def _analyze_body(
             t = REGISTRY.get(by_id[nid]["type"])
             if t is None or t.loss or t.name == "Output":
                 continue
+            extra = {o.name for o in t.outputs if o.optional}  # produced only when connected
             for p in sigs[nid][2]:
-                if f"{nid}.{p}" not in used:
+                if f"{nid}.{p}" not in used and p not in extra:
                     a.issues.append(Issue("unused_output", f"output '{p}' is not used", nid, p, severity="warning"))
     return a
 
@@ -479,6 +483,33 @@ def _disabled_outs(n, t, ins, outs, inputs, outputs, env, a) -> dict[str, Tensor
     return {outputs[0]: x}
 
 
+def _check_depth(params: dict[str, Any], in_ids: list[str], out_ids: list[str], ins) -> int:
+    """Recurrent depth and Mixture-of-Depths settings; returns the most repeats a training step may run."""
+    rt = params.get("repeat_train")
+    if rt is not None:
+        if not (isinstance(rt, list) and len(rt) == 2 and all(isinstance(v, int) for v in rt) and 1 <= rt[0] <= rt[1]):
+            raise ShapeError("repeat_train must be [min, max] with 1 ≤ min ≤ max")
+        if not params.get("tie_weights"):
+            raise ShapeError("repeat_train needs tie_weights: a random number of repeats has to reuse one block")
+    if params.get("grad_last", 0) < 0 or params.get("exit_tol", 0.0) < 0:
+        raise ShapeError("grad_last and exit_tol cannot be negative")
+    cap = params.get("capacity", 1.0)
+    if not 0 < cap <= 1:
+        raise ShapeError(f"capacity={cap} must be in (0, 1]")
+    if cap < 1:
+        x = ins.get(in_ids[0]) if len(in_ids) == 1 and len(out_ids) == 1 else None
+        if x is None or len(x.shape) != 3 or not isinstance(x.shape[-1], int):
+            raise ShapeError("capacity < 1 (Mixture-of-Depths) routes the tokens of one B×T×D input with a known D, to one output")
+    return rt[1] if rt else 1
+
+
+def _router_params(params: dict[str, Any], ins) -> int:
+    """Mixture-of-Depths router, nn.Linear(D, 1) outside the block."""
+    if params.get("capacity", 1.0) >= 1:
+        return 0
+    return next(v for v in ins.values() if v is not None).shape[-1]
+
+
 def _infer_subgraph(n, params, ins, subgraphs, python, parent: Analysis, stack: tuple[str, ...] = ()):
     try:
         body = ir.instantiate(subgraphs[params["graph"]], params.get("args"))
@@ -486,7 +517,7 @@ def _infer_subgraph(n, params, ins, subgraphs, python, parent: Analysis, stack: 
         raise ShapeError(f"{params['graph']}: {e}")
     in_ids = [m["id"] for m in body["nodes"] if m["type"] == "Input"]
     out_ids = [m["id"] for m in body["nodes"] if m["type"] == "Output"]
-    repeat = params.get("repeat", 1)
+    repeat = max(params.get("repeat", 1), _check_depth(params, in_ids, out_ids, ins))
     if repeat > 1 and len(out_ids) > len(in_ids):
         raise ShapeError(f"repeat={repeat} needs at least as many inputs as outputs ({len(in_ids)} vs {len(out_ids)})")
     # with repeat, the first len(outputs) inputs are carried from block to block; the rest are

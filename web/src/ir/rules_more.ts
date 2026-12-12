@@ -277,6 +277,17 @@ export const MORE_RULES: Record<string, Rules> = {
       const kv = p.kv_heads || p.heads;
       if (p.heads % kv) throw new ShapeError(`heads=${p.heads} is not divisible by kv_heads=${kv}`, "in");
       if (p.rope && hd % 2) throw new ShapeError("RoPE needs an even head dimension", "in");
+      const rd = p.rotary_dim;
+      if (rd != null && (rd <= 0 || rd % 2 || rd > hd)) throw new ShapeError(`rotary_dim=${rd} must be even and in 2..head_dim=${hd}`, "in");
+      const kvShape = [x.shape[0], 2, kv, x.shape[1], hd];
+      for (const port of ["shared_kv", "v_first"]) {
+        const s = ins[port];
+        if (s) {
+          float(s, port);
+          env.unifyShapes(s.shape, kvShape, port, `${port} vs B×2×kv_heads×T×head_dim `);
+        }
+      }
+      if (!(p.own_kv ?? true) && !ins.shared_kv) throw new ShapeError("own_kv=false: connect shared_kv (another Attention's kv output)", "shared_kv");
       const m = ins.mask;
       if (m && (m.shape.length !== 2 || !env.unify(m.shape[0], x.shape[0]) || !env.unify(m.shape[1], x.shape[1])))
         throw new ShapeError(`mask must be B×T, got ${fmtShape(env.resolveShape(m.shape))}`, "mask");
@@ -288,25 +299,36 @@ export const MORE_RULES: Record<string, Rules> = {
         if (![3, 4].includes(n) || !env.unify(bs[n - 1], t) || !env.unify(bs[n - 2], t) || !env.unify(bs[n - 3], p.heads))
           throw new ShapeError(`bias must be heads×T×T (${p.heads}×${t}×${t}), got ${fmtShape(bs)}`, "bias");
       }
-      return { out: { shape: [...x.shape], dtype: x.dtype } };
+      return { out: { shape: [...x.shape], dtype: x.dtype }, kv: { shape: kvShape, dtype: x.dtype } };
     },
     weights: (p) => {
       const d = p.dim;
       const qd = qDim(p);
       const kvd = kvDim(p);
       const hd = headDim(p);
+      const own = p.own_kv ?? true;
       const w: Record<string, number> = {};
       for (const [k, fin, fout] of [["q_proj", d, qd], ["k_proj", d, kvd], ["v_proj", d, kvd], ["o_proj", qd, d]] as [string, number, number][]) {
+        if (!own && (k === "k_proj" || k === "v_proj")) continue;
         w[`${k}.weight`] = fin * fout;
         if (k === "o_proj" ? (p.o_bias ?? true) : bias(p)) w[`${k}.bias`] = fout;
       }
       if (p.qk_norm === "rms") {
         w["q_norm.weight"] = hd;
-        w["k_norm.weight"] = hd;
+        if (own) w["k_norm.weight"] = hd;
       }
+      if ((p.gate ?? "none") !== "none") w["g_proj.weight"] = d * (p.gate === "head" ? p.heads : qd);
+      if (p.sinks) w["sinks"] = p.heads;
       return w;
     },
-    linearTargets: (p) => ({ q_proj: [p.dim, qDim(p)], k_proj: [p.dim, kvDim(p)], v_proj: [p.dim, kvDim(p)], o_proj: [qDim(p), p.dim] }),
+    linearTargets: (p) => {
+      const t: Record<string, [number, number]> = { q_proj: [p.dim, qDim(p)], k_proj: [p.dim, kvDim(p)], v_proj: [p.dim, kvDim(p)], o_proj: [qDim(p), p.dim] };
+      if (!(p.own_kv ?? true)) {
+        delete t.k_proj;
+        delete t.v_proj;
+      }
+      return t;
+    },
     outFeatures: (p) => p.dim,
   },
   CrossAttention: {

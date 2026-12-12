@@ -17,7 +17,6 @@ from .shapes import (
     ShapeError,
     SymbolEnv,
     TensorType,
-    conv_out,
     dim_add,
     dim_mul,
     fmt_shape,
@@ -499,6 +498,7 @@ register(
         [Port("logits"), Port("target", optional=True, doc="Unconnected: dataset field y")],
         [Port("loss")],
         {**_LOSS_PARAMS, "label_smoothing": Param(0.0, "float"),
+         "shift": Param(0, "int", doc="Multi-token prediction: score logits at t against the target at t + shift (dim 1 is time)"),
          "z_loss": Param(0.0, "float", doc="PaLM z-loss: adds this × mean logsumexp(logits)² over the targets, keeping logits from drifting"),
          "ignore_index": Param(-100, "int", doc="Target value that is skipped (padding, prompt tokens)"),
          "target_field": Param("y", "str")},
@@ -536,6 +536,12 @@ register(
             "repeat": Param(1, "int"),
             "tie_weights": Param(False, "bool", doc="All repeats share one set of weights"),
             "inject": Param(False, "bool", doc="Looped transformer: from the second repeat on, each input is the previous output plus the original input"),
+            "repeat_train": Param(None, "json", doc="Recurrent depth (Geiping et al. 2025): [min, max] repeats drawn per training step; "
+                                  "repeat is the count at inference, and may exceed max. Needs tie_weights"),
+            "grad_last": Param(0, "int", doc="Backpropagate through only the last k repeats (0 = all); earlier ones run without gradients"),
+            "exit_tol": Param(0.0, "float", doc="Inference: stop repeating once the output moves by less than this fraction of its norm (0 = never)"),
+            "capacity": Param(1.0, "float", doc="Mixture-of-Depths: share of tokens a learned router sends through the block; "
+                              "the rest skip it (1 = all). Top-k over the sequence sees later tokens"),
             "args": Param({}, "json", doc="Values for the block's $parameters, e.g. {\"C\": 128}"),
         },
     )
@@ -568,7 +574,7 @@ def catalog() -> list[dict[str, Any]]:
                 "category": t.category,
                 "doc": t.doc,
                 "inputs": [{"name": p.name, "optional": p.optional, "doc": p.doc} for p in t.inputs],
-                "outputs": [{"name": p.name} for p in t.outputs],
+                "outputs": [{"name": p.name, "optional": p.optional} for p in t.outputs],
                 "params": {
                     k: {"default": p.default, "kind": p.kind, "required": p.required, "choices": p.choices, "doc": p.doc}
                     for k, p in t.params.items()

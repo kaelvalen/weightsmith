@@ -8,7 +8,8 @@
    "inputs": [],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -74,7 +75,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -122,7 +124,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -183,7 +186,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -241,7 +245,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -275,7 +280,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -316,7 +322,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -350,7 +357,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -384,7 +392,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -403,7 +412,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -422,7 +432,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -441,7 +452,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -460,7 +472,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -487,7 +500,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -519,7 +533,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -543,7 +558,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -567,7 +583,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -594,7 +611,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -624,7 +642,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -656,7 +675,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -673,6 +693,13 @@
      "required": false,
      "choices": null,
      "doc": ""
+    },
+    "shift": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Multi-token prediction: score logits at t against the target at t + shift (dim 1 is time)"
     },
     "z_loss": {
      "default": 0.0,
@@ -716,7 +743,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -771,6 +799,34 @@
      "required": false,
      "choices": null,
      "doc": "Looped transformer: from the second repeat on, each input is the previous output plus the original input"
+    },
+    "repeat_train": {
+     "default": null,
+     "kind": "json",
+     "required": false,
+     "choices": null,
+     "doc": "Recurrent depth (Geiping et al. 2025): [min, max] repeats drawn per training step; repeat is the count at inference, and may exceed max. Needs tie_weights"
+    },
+    "grad_last": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Backpropagate through only the last k repeats (0 = all); earlier ones run without gradients"
+    },
+    "exit_tol": {
+     "default": 0.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "Inference: stop repeating once the output moves by less than this fraction of its norm (0 = never)"
+    },
+    "capacity": {
+     "default": 1.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "Mixture-of-Depths: share of tokens a learned router sends through the block; the rest skip it (1 = all). Top-k over the sequence sees later tokens"
     },
     "args": {
      "default": {},
@@ -833,7 +889,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -909,7 +966,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -985,7 +1043,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1061,7 +1120,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1130,7 +1190,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1171,7 +1232,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1212,7 +1274,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1253,7 +1316,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1294,7 +1358,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1321,7 +1386,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1348,7 +1414,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1385,7 +1452,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1412,7 +1480,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1453,7 +1522,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1494,7 +1564,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1535,7 +1606,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1576,7 +1648,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1603,7 +1676,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1633,7 +1707,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1660,7 +1735,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1687,7 +1763,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -1706,7 +1783,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -1725,7 +1803,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1752,7 +1831,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -1771,7 +1851,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1798,7 +1879,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1825,7 +1907,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1852,7 +1935,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1879,7 +1963,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1906,7 +1991,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1947,7 +2033,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -1985,7 +2072,7 @@
   {
    "type": "Attention",
    "category": "attention",
-   "doc": "Multi-head self-attention: grouped-query (kv_heads), RoPE or NoPE, QK-norm, chunked local attention, optional additive bias.",
+   "doc": "Multi-head self-attention: grouped-query (kv_heads), RoPE (full or partial) or NoPE, QK-norm, chunked local attention, output gate, attention sinks, optional additive bias; shares keys and values across layers through kv.",
    "inputs": [
     {
      "name": "in",
@@ -2001,11 +2088,26 @@
      "name": "mask",
      "optional": true,
      "doc": "Padding mask B\u00d7T: 1 = token, 0 = padding (keys)"
+    },
+    {
+     "name": "shared_kv",
+     "optional": true,
+     "doc": "Cross-layer KV sharing: use another layer's kv instead of computing keys and values"
+    },
+    {
+     "name": "v_first",
+     "optional": true,
+     "doc": "Value residual (ResFormer): an earlier layer's kv; its values are averaged into this layer's"
     }
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
+    },
+    {
+     "name": "kv",
+     "optional": true
     }
    ],
    "params": {
@@ -2117,6 +2219,38 @@
      "required": false,
      "choices": null,
      "doc": "Gemma 2: attention logits become softcap \u00b7 tanh(s / softcap) (0 = off)"
+    },
+    "rotary_dim": {
+     "default": null,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Partial RoPE: rotate only the first rotary_dim dims of each head (GLM, Phi); defaults to head_dim"
+    },
+    "gate": {
+     "default": "none",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "none",
+      "head",
+      "elementwise"
+     ],
+     "doc": "Gated attention (Qwen3-Next): sigmoid(x\u00b7W) scales each head's output, one gate per head or per channel"
+    },
+    "sinks": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": "Learned attention sink per head (gpt-oss): a logit with no value, so a head can attend to nothing"
+    },
+    "own_kv": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": "false: no key/value projections, keys and values come from shared_kv"
     }
    },
    "loss": false
@@ -2139,7 +2273,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2194,10 +2329,12 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     },
     {
-     "name": "last"
+     "name": "last",
+     "optional": false
     }
    ],
    "params": {
@@ -2259,10 +2396,12 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     },
     {
-     "name": "last"
+     "name": "last",
+     "optional": false
     }
    ],
    "params": {
@@ -2324,10 +2463,12 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     },
     {
-     "name": "last"
+     "name": "last",
+     "optional": false
     }
    ],
    "params": {
@@ -2389,7 +2530,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2444,7 +2586,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2492,6 +2635,16 @@
      "required": false,
      "choices": null,
      "doc": "Shared expert width (0 = none)"
+    },
+    "balance": {
+     "default": "none",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "none",
+      "bias"
+     ],
+     "doc": "bias: auxiliary-loss-free balancing (DeepSeek-V3), a per-expert bias on routing only, nudged toward even load each step"
     }
    },
    "loss": false
@@ -2514,7 +2667,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -2533,7 +2687,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2567,7 +2722,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2604,7 +2760,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2638,7 +2795,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2669,7 +2827,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2703,7 +2862,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2744,7 +2904,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2771,10 +2932,12 @@
    ],
    "outputs": [
     {
-     "name": "a"
+     "name": "a",
+     "optional": false
     },
     {
-     "name": "b"
+     "name": "b",
+     "optional": false
     }
    ],
    "params": {
@@ -2806,7 +2969,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2856,7 +3020,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -2875,7 +3040,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -2902,7 +3068,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -2926,7 +3093,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -2950,7 +3118,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -2989,7 +3158,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3028,7 +3198,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3074,7 +3245,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3113,7 +3285,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3150,7 +3323,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3201,7 +3375,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3240,7 +3415,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -3267,7 +3443,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3286,7 +3463,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3320,7 +3498,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3339,7 +3518,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3358,7 +3538,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3385,7 +3566,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3419,7 +3601,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3453,7 +3636,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3480,7 +3664,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3521,7 +3706,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3555,7 +3741,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3582,7 +3769,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3614,7 +3802,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3638,7 +3827,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3662,7 +3852,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -3686,7 +3877,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3713,7 +3905,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3745,7 +3938,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3772,7 +3966,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3799,7 +3994,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3848,7 +4044,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3878,10 +4075,12 @@
    ],
    "outputs": [
     {
-     "name": "values"
+     "name": "values",
+     "optional": false
     },
     {
-     "name": "indices"
+     "name": "indices",
+     "optional": false
     }
    ],
    "params": {
@@ -3915,7 +4114,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3949,7 +4149,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -3976,7 +4177,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4009,7 +4211,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {},
@@ -4022,7 +4225,8 @@
    "inputs": [],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4070,7 +4274,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4111,7 +4316,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4152,7 +4358,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4179,7 +4386,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4206,7 +4414,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4250,7 +4459,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4291,7 +4501,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4325,7 +4536,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4364,7 +4576,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4412,7 +4625,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4446,7 +4660,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4480,7 +4695,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4521,7 +4737,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4562,7 +4779,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4603,13 +4821,16 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     },
     {
-     "name": "indices"
+     "name": "indices",
+     "optional": false
     },
     {
-     "name": "commit"
+     "name": "commit",
+     "optional": false
     }
    ],
    "params": {
@@ -4650,13 +4871,16 @@
    ],
    "outputs": [
     {
-     "name": "noisy"
+     "name": "noisy",
+     "optional": false
     },
     {
-     "name": "t"
+     "name": "t",
+     "optional": false
     },
     {
-     "name": "noise"
+     "name": "noise",
+     "optional": false
     }
    ],
    "params": {
@@ -4712,7 +4936,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4753,7 +4978,8 @@
    ],
    "outputs": [
     {
-     "name": "out"
+     "name": "out",
+     "optional": false
     }
    ],
    "params": {
@@ -4784,7 +5010,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -4816,7 +5043,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -4862,7 +5090,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -4913,7 +5142,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -4952,7 +5182,8 @@
    ],
    "outputs": [
     {
-     "name": "loss"
+     "name": "loss",
+     "optional": false
     }
    ],
    "params": {
@@ -4962,6 +5193,1105 @@
      "required": false,
      "choices": null,
      "doc": "Weight in the summed total loss"
+    }
+   },
+   "loss": true
+  },
+  {
+   "type": "ShortConv",
+   "category": "sequence",
+   "doc": "Causal depthwise convolution over time, B\u00d7T\u00d7D \u2192 B\u00d7T\u00d7D: the short conv in Mamba and DeltaNet, and the Canon layers that mix neighbouring tokens cheaply.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "kernel": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "act": {
+     "default": "none",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "none",
+      "silu"
+     ],
+     "doc": ""
+    },
+    "bias": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "GatedDeltaNet",
+   "category": "sequence",
+   "doc": "Linear attention with the gated delta rule (Yang et al. 2025): a fixed-size state per head that decays and is edited per token, O(T). The linear layer of Qwen3-Next; decay=channel is Kimi Delta Attention. Causal.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "head_dim": {
+     "default": null,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "defaults to dim / heads"
+    },
+    "conv": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Short causal conv on q, k, v"
+    },
+    "decay": {
+     "default": "head",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "head",
+      "channel"
+     ],
+     "doc": "One forget gate per head (Gated DeltaNet) or per key channel (KDA)"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "MLAttention",
+   "category": "attention",
+   "doc": "Multi-head latent attention (DeepSeek-V2/V3, Kimi): keys and values come from one small latent per token (kv_lora_rank), plus a shared RoPE key; the KV cache stores only that latent.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 8,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "q_lora_rank": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Low-rank query (0 = full projection)"
+    },
+    "kv_lora_rank": {
+     "default": 64,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "qk_nope_dim": {
+     "default": 32,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "qk_rope_dim": {
+     "default": 16,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "v_head_dim": {
+     "default": 32,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "rope_theta": {
+     "default": 10000.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "causal": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "DiffAttention",
+   "category": "attention",
+   "doc": "Differential attention (Ye et al. 2025): the difference of two softmax maps cancels attention noise; \u03bb is learned, starting from a depth-dependent value.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "causal": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "depth": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Layer index, sets \u03bb_init = 0.8 \u2212 0.6\u00b7exp(\u22120.3\u00b7depth)"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "WindowAttention",
+   "category": "attention",
+   "doc": "Swin attention inside non-overlapping windows of a B\u00d7H\u00d7W\u00d7C map, with a learned relative position bias; shift > 0 offsets the windows (use window/2 every other block).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "window": {
+     "default": 7,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "shift": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "NGramMemory",
+   "category": "memory",
+   "doc": "Conditional memory (DeepSeek Engram): the last n tokens are hashed into large embedding tables, an O(1) lookup, and the result is gated by the hidden state. Output is the memory branch; add it to the stream.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": "Hidden state B\u00d7T\u00d7D, decides how much memory to let in"
+    },
+    {
+     "name": "ids",
+     "optional": false,
+     "doc": "Token ids B\u00d7T"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "orders": {
+     "default": [
+      2,
+      3
+     ],
+     "kind": "json",
+     "required": false,
+     "choices": null,
+     "doc": "n-gram lengths to look up"
+    },
+    "heads": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Hash functions per order (fewer collisions)"
+    },
+    "table": {
+     "default": 4096,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Rows per hash table"
+    },
+    "mem_dim": {
+     "default": 32,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Width of one table row"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "ProductKeyMemory",
+   "category": "memory",
+   "doc": "Product-key memory (Lample et al. 2019): keys\u00b2 value slots searched through two half-size key sets, top-k slots mixed by softmax. A large, sparsely read feed-forward replacement.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "keys": {
+     "default": 64,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Sub-keys per half; keys\u00b2 slots"
+    },
+    "key_dim": {
+     "default": 64,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "topk": {
+     "default": 8,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 1,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "HyperExpand",
+   "category": "structure",
+   "doc": "Hyper-connections: widen the residual stream to n copies, \u2026\u00d7D \u2192 \u2026\u00d7n\u00d7D. Read and write it with HyperRead / HyperWrite; collapse it at the end with Reduce (sum over the streams dim).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "streams": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "HyperRead",
+   "category": "structure",
+   "doc": "Hyper-connections: the layer input, a learned input-dependent mix of the n streams (mHC, DeepSeek-V4: weights in (0, 1) through a sigmoid), \u2026\u00d7n\u00d7D \u2192 \u2026\u00d7D.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "streams": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "HyperWrite",
+   "category": "structure",
+   "doc": "Hyper-connections: mixes the n streams with a doubly stochastic matrix (Sinkhorn, so the signal neither grows nor fades with depth) and adds the layer output to each stream with a learned weight.",
+   "inputs": [
+    {
+     "name": "stream",
+     "optional": false,
+     "doc": "The widened residual stream \u2026\u00d7n\u00d7D"
+    },
+    {
+     "name": "branch",
+     "optional": false,
+     "doc": "The layer's output \u2026\u00d7D"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "streams": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "LayerNorm2d",
+   "category": "norm",
+   "doc": "LayerNorm over the channels of a B\u00d7C\u00d7H\u00d7W map at each position (ConvNeXt).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "channels": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "eps": {
+     "default": 1e-06,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "FiLM",
+   "category": "norm",
+   "doc": "Feature-wise linear modulation (Perez et al. 2018): x \u00b7 (1 + \u03b3) + \u03b2 with \u03b3, \u03b2 projected from a condition vector; starts as identity.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    },
+    {
+     "name": "cond",
+     "optional": false,
+     "doc": "Condition B\u00d7C"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "cond_dim": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "axis": {
+     "default": "last",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "last",
+      "channel"
+     ],
+     "doc": "Modulate the last dim (tokens) or dim 1 (B\u00d7C\u00d7\u2026 maps)"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "BitLinear",
+   "category": "layers",
+   "doc": "Ternary linear layer (BitNet b1.58): weights quantised to {\u22121, 0, +1}\u00b7scale and activations to 8 bits in the forward pass, full-precision gradients through a straight-through estimator.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "in": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "out": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "bias": {
+     "default": false,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "KeepTopK",
+   "category": "activation",
+   "doc": "Keeps the k largest values of the last dim and zeros the rest (TopK sparse autoencoders).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "k": {
+     "default": 32,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "ConvTranspose1d",
+   "category": "convolution",
+   "doc": "Transposed 1D convolution (learned upsampling).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "in_channels": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "out_channels": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "kernel_size": {
+     "default": 2,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "stride": {
+     "default": 2,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "padding": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "output_padding": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "bias": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "ConvTranspose3d",
+   "category": "convolution",
+   "doc": "Transposed 3D convolution (learned upsampling).",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "in_channels": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "out_channels": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "kernel_size": {
+     "default": 2,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "stride": {
+     "default": 2,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "padding": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "output_padding": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "bias": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "Spectrogram",
+   "category": "audio",
+   "doc": "Waveform B\u00d7L \u2192 power spectrogram B\u00d7F\u00d7frames (STFT, Hann window, centred), on a mel scale when mels > 0, log-compressed when log is on.",
+   "inputs": [
+    {
+     "name": "in",
+     "optional": false,
+     "doc": ""
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "n_fft": {
+     "default": 400,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "hop": {
+     "default": 160,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "mels": {
+     "default": 80,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Mel bands (0 = linear frequencies, n_fft/2 + 1)"
+    },
+    "sample_rate": {
+     "default": 16000,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "log": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "GAT",
+   "category": "graph",
+   "doc": "Graph attention (Veli\u010dkovi\u0107 et al. 2018): each node attends over its neighbours (and itself), several heads concatenated or averaged.",
+   "inputs": [
+    {
+     "name": "x",
+     "optional": false,
+     "doc": "Node features B\u00d7N\u00d7F"
+    },
+    {
+     "name": "adj",
+     "optional": false,
+     "doc": "Adjacency B\u00d7N\u00d7N (0/1)"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "in": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "out": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "heads": {
+     "default": 4,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "concat": {
+     "default": true,
+     "kind": "bool",
+     "required": false,
+     "choices": null,
+     "doc": "Concatenate heads (else average them)"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "GIN",
+   "category": "graph",
+   "doc": "Graph isomorphism network layer (Xu et al. 2019): MLP((1 + \u03b5)\u00b7x + \u03a3 neighbours), as expressive as the Weisfeiler-Lehman test.",
+   "inputs": [
+    {
+     "name": "x",
+     "optional": false,
+     "doc": "Node features B\u00d7N\u00d7F"
+    },
+    {
+     "name": "adj",
+     "optional": false,
+     "doc": "Adjacency B\u00d7N\u00d7N (0/1)"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "out",
+     "optional": false
+    }
+   ],
+   "params": {
+    "in": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "out": {
+     "default": null,
+     "kind": "int",
+     "required": true,
+     "choices": null,
+     "doc": ""
+    },
+    "hidden": {
+     "default": null,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "defaults to out"
+    }
+   },
+   "loss": false
+  },
+  {
+   "type": "CTC",
+   "category": "loss",
+   "doc": "Connectionist temporal classification (speech, handwriting): aligns a B\u00d7T\u00d7C frame sequence with a shorter label sequence without per-frame labels. Labels are padded with pad; blank is a class of its own.",
+   "inputs": [
+    {
+     "name": "logits",
+     "optional": false,
+     "doc": ""
+    },
+    {
+     "name": "target",
+     "optional": true,
+     "doc": "Unconnected: dataset field y"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "loss",
+     "optional": false
+    }
+   ],
+   "params": {
+    "weight": {
+     "default": 1.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "Weight in the summed total loss"
+    },
+    "target_field": {
+     "default": "y",
+     "kind": "str",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "blank": {
+     "default": 0,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "pad": {
+     "default": -100,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": "Padding value in target"
+    }
+   },
+   "loss": true
+  },
+  {
+   "type": "PreferenceLoss",
+   "category": "loss",
+   "doc": "Preference optimisation on (chosen, rejected) pairs: DPO (Rafailov et al. 2023), IPO, or reference-free SimPO (length-normalised, margin \u03b3). Positions with ignore_index (the prompt, padding) are not scored.",
+   "inputs": [
+    {
+     "name": "logits",
+     "optional": false,
+     "doc": "B\u00d72\u00d7T\u00d7V, chosen first"
+    },
+    {
+     "name": "target",
+     "optional": true,
+     "doc": "Unconnected: dataset field y"
+    },
+    {
+     "name": "ref",
+     "optional": true,
+     "doc": "Reference model log-probabilities of each sequence, B\u00d72 (DPO, IPO; unconnected: reference-free)"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "loss",
+     "optional": false
+    }
+   ],
+   "params": {
+    "weight": {
+     "default": 1.0,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "Weight in the summed total loss"
+    },
+    "target_field": {
+     "default": "y",
+     "kind": "str",
+     "required": false,
+     "choices": null,
+     "doc": ""
+    },
+    "method": {
+     "default": "dpo",
+     "kind": "choice",
+     "required": false,
+     "choices": [
+      "dpo",
+      "ipo",
+      "simpo"
+     ],
+     "doc": ""
+    },
+    "beta": {
+     "default": 0.1,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "DPO ~0.1, SimPO ~2"
+    },
+    "gamma": {
+     "default": 0.5,
+     "kind": "float",
+     "required": false,
+     "choices": null,
+     "doc": "SimPO target margin"
+    },
+    "ignore_index": {
+     "default": -100,
+     "kind": "int",
+     "required": false,
+     "choices": null,
+     "doc": ""
     }
    },
    "loss": true

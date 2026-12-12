@@ -512,3 +512,7 @@ register(NodeType("GaussianNLL", "loss", "Negative log-likelihood of the target 
                   [Port("mean"), Port("var", doc="Positive variance (e.g. after Softplus)"), _OPT_T], [Port("loss")], {**_LOSS, **_TARGET}, _gnll_infer, loss=True))
 register(NodeType("CosineEmbedding", "loss", "1 − cos(a, b): pulls paired embeddings together (target-free).", AB, [Port("loss")], {**_LOSS},
                   lambda p, ins, env: (env.unify_shapes(_need(ins, "b").shape, _need(ins, "a").shape, "b", "b vs a "), {"loss": TensorType([], "f32")})[1], loss=True))
+
+
+# recent architecture pieces register themselves
+from . import nodes_frontier  # noqa: F401

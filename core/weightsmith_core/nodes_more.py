@@ -364,6 +364,17 @@ def _attn_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
         raise ShapeError(f"heads={p['heads']} is not divisible by kv_heads={kv}", "in")
     if p.get("rope") and hd % 2:
         raise ShapeError("RoPE needs an even head dimension", "in")
+    rd = p.get("rotary_dim")
+    if rd is not None and (rd <= 0 or rd % 2 or rd > hd):
+        raise ShapeError(f"rotary_dim={rd} must be even and in 2..head_dim={hd}", "in")
+    kv_shape = [x.shape[0], 2, kv, x.shape[1], hd]
+    for port in ("shared_kv", "v_first"):
+        s = ins.get(port)
+        if s is not None:
+            _float(s, port)
+            env.unify_shapes(s.shape, kv_shape, port, f"{port} vs B×2×kv_heads×T×head_dim ")
+    if not p.get("own_kv", True) and ins.get("shared_kv") is None:
+        raise ShapeError("own_kv=false: connect shared_kv (another Attention's kv output)", "shared_kv")
     m = ins.get("mask")
     if m is not None:
         if len(m.shape) != 2 or not env.unify(m.shape[0], x.shape[0]) or not env.unify(m.shape[1], x.shape[1]):
@@ -374,30 +385,48 @@ def _attn_infer(p: Params, ins: Ins, env: SymbolEnv) -> Outs:
         bs = env.resolve_shape(b.shape)
         if len(bs) not in (3, 4) or not env.unify(bs[-1], t) or not env.unify(bs[-2], t) or not env.unify(bs[-3], p["heads"]):
             raise ShapeError(f"bias must be heads×T×T ({p['heads']}×{t}×{t}), got {fmt_shape(bs)}", "bias")
-    return {"out": TensorType(list(x.shape), x.dtype)}
+    return {"out": TensorType(list(x.shape), x.dtype), "kv": TensorType(kv_shape, x.dtype)}
 
 
 def _attn_weights(p: Params) -> dict[str, int]:
     d, qd, kvd, hd = p["dim"], _q_dim(p), _kv_dim(p), _head_dim(p)
+    own = p.get("own_kv", True)
     w: dict[str, int] = {}
     for proj, fin, fout in (("q_proj", d, qd), ("k_proj", d, kvd), ("v_proj", d, kvd), ("o_proj", qd, d)):
+        if not own and proj in ("k_proj", "v_proj"):
+            continue
         w[f"{proj}.weight"] = fin * fout
         if (p.get("o_bias", True) if proj == "o_proj" else p.get("bias", True)):
             w[f"{proj}.bias"] = fout
     if p.get("qk_norm") == "rms":
         w["q_norm.weight"] = hd
-        w["k_norm.weight"] = hd
+        if own:
+            w["k_norm.weight"] = hd
+    if p.get("gate", "none") != "none":
+        w["g_proj.weight"] = d * (p["heads"] if p["gate"] == "head" else qd)
+    if p.get("sinks"):
+        w["sinks"] = p["heads"]
     return w
+
+
+def _attn_targets(p: Params) -> dict[str, tuple[int, int]]:
+    t = {"q_proj": (p["dim"], _q_dim(p)), "k_proj": (p["dim"], _kv_dim(p)), "v_proj": (p["dim"], _kv_dim(p)), "o_proj": (_q_dim(p), p["dim"])}
+    if not p.get("own_kv", True):
+        del t["k_proj"], t["v_proj"]
+    return t
 
 
 register(
     NodeType(
         "Attention",
         "attention",
-        "Multi-head self-attention: grouped-query (kv_heads), RoPE or NoPE, QK-norm, chunked local attention, optional additive bias.",
+        "Multi-head self-attention: grouped-query (kv_heads), RoPE (full or partial) or NoPE, QK-norm, chunked local attention, "
+        "output gate, attention sinks, optional additive bias; shares keys and values across layers through kv.",
         [Port("in"), Port("bias", optional=True, doc="Additive attention bias, heads×T×T (e.g. RelativePositionBias)"),
-         Port("mask", optional=True, doc="Padding mask B×T: 1 = token, 0 = padding (keys)")],
-        OUT,
+         Port("mask", optional=True, doc="Padding mask B×T: 1 = token, 0 = padding (keys)"),
+         Port("shared_kv", optional=True, doc="Cross-layer KV sharing: use another layer's kv instead of computing keys and values"),
+         Port("v_first", optional=True, doc="Value residual (ResFormer): an earlier layer's kv; its values are averaged into this layer's")],
+        [Port("out"), Port("kv", optional=True, doc="The keys (after RoPE) and values this layer attended with, B×2×kv_heads×T×head_dim")],
         {
             "dim": Param(None, "int", required=True),
             "heads": Param(8, "int"),
@@ -414,10 +443,15 @@ register(
             "chunk": Param(0, "int", doc="Local attention inside chunks of this many tokens (0 = full)"),
             "nope_temp": Param(False, "bool", doc="Llama 4 NoPE layers: scale q by log(position) for long context"),
             "softcap": Param(0.0, "float", doc="Gemma 2: attention logits become softcap · tanh(s / softcap) (0 = off)"),
+            "rotary_dim": Param(None, "int", doc="Partial RoPE: rotate only the first rotary_dim dims of each head (GLM, Phi); defaults to head_dim"),
+            "gate": Param("none", "choice", choices=["none", "head", "elementwise"],
+                          doc="Gated attention (Qwen3-Next): sigmoid(x·W) scales each head's output, one gate per head or per channel"),
+            "sinks": Param(False, "bool", doc="Learned attention sink per head (gpt-oss): a logit with no value, so a head can attend to nothing"),
+            "own_kv": Param(True, "bool", doc="false: no key/value projections, keys and values come from shared_kv"),
         },
         _attn_infer,
         _attn_weights,
-        lambda p: {"q_proj": (p["dim"], _q_dim(p)), "k_proj": (p["dim"], _kv_dim(p)), "v_proj": (p["dim"], _kv_dim(p)), "o_proj": (_q_dim(p), p["dim"])},
+        _attn_targets,
         lambda p: p["dim"],
     )
 )
@@ -586,7 +620,9 @@ register(
         OUT,
         {"dim": Param(None, "int", required=True), "hidden": Param(None, "int", required=True), "num_experts": Param(8, "int"),
          "top_k": Param(2, "int"), "router": Param("softmax", "choice", choices=["softmax", "sigmoid"]),
-         "shared_hidden": Param(0, "int", doc="Shared expert width (0 = none)")},
+         "shared_hidden": Param(0, "int", doc="Shared expert width (0 = none)"),
+         "balance": Param("none", "choice", choices=["none", "bias"],
+                          doc="bias: auxiliary-loss-free balancing (DeepSeek-V3), a per-expert bias on routing only, nudged toward even load each step")},
         _moe_infer,
         _moe_weights,
         lambda p: {"router": (p["dim"], p["num_experts"])},

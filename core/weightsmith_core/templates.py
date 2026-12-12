@@ -271,6 +271,70 @@ def mamba_block(**defaults) -> dict[str, Any]:
     return b.block({"D": 768, "N": 16, "eps": 1e-5} | defaults, "Mamba block: x + Mamba(RMSNorm(x)).")
 
 
+def _swiglu_sublayer(b: Body, prev: str, i: str) -> str:
+    b.add(f"mlp_norm{i}", "RMSNorm", dim="$D", eps="$eps")
+    b.add(f"mlp{i}", "GatedMLP", label="SwiGLU", dim="$D", hidden="$F", act="silu")
+    b.chain(prev, f"mlp_norm{i}", f"mlp{i}")
+    return b.residual(prev, f"mlp{i}", f"res_mlp{i}")
+
+
+def gated_deltanet_block(**defaults) -> dict[str, Any]:
+    """x + GatedDeltaNet(RMSNorm(x)), then a SwiGLU sublayer."""
+    b = Body()
+    b.add("x", "Input", shape=["B", "T", "$D"])
+    b.add("norm", "RMSNorm", dim="$D", eps="$eps")
+    b.add("mixer", "GatedDeltaNet", dim="$D", heads="$H", decay="$decay")
+    b.chain("x", "norm", "mixer")
+    b.residual("x", "mixer", "res")
+    b.add("out", "Output")
+    b.chain(_swiglu_sublayer(b, "res", ""), "out")
+    return b.block({"D": 1024, "H": 8, "F": 2816, "eps": 1e-6, "decay": "head"} | defaults,
+                   "Gated DeltaNet layer: a linear-time delta-rule mixer in place of attention, then SwiGLU. decay=channel gives Kimi Delta Attention.")
+
+
+def hybrid_group(**defaults) -> dict[str, Any]:
+    """Qwen3-Next pattern: three Gated DeltaNet layers, then one gated attention layer."""
+    b = Body()
+    b.add("x", "Input", shape=["B", "T", "$D"])
+    prev = "x"
+    for i in range(4):
+        b.add(f"norm{i}", "RMSNorm", dim="$D", eps="$eps")
+        if i < 3:
+            b.add(f"mix{i}", "GatedDeltaNet", label=f"layer {i} · Gated DeltaNet", dim="$D", heads="$H")
+        else:
+            b.add(f"mix{i}", "Attention", label="layer 3 · gated attention", dim="$D", heads="$H", kv_heads="$KV", causal=True, bias=False,
+                  o_bias=False, rope=True, rotary_dim="$rotary", qk_norm="rms", gate="elementwise")
+        b.chain(prev, f"norm{i}", f"mix{i}")
+        prev = _swiglu_sublayer(b, b.residual(prev, f"mix{i}", f"res{i}"), str(i))
+    b.add("out", "Output")
+    b.chain(prev, "out")
+    params = {"D": 1024, "H": 8, "KV": 2, "F": 2816, "rotary": 64, "eps": 1e-6} | defaults
+    return b.block(params, "Hybrid group in the Qwen3-Next pattern: 3 linear-time Gated DeltaNet layers, then 1 attention layer with partial RoPE, "
+                           "QK-norm and a sigmoid output gate. Most layers keep a fixed-size state; the fourth recalls exactly.")
+
+
+def mhc_block(**defaults) -> dict[str, Any]:
+    """A pre-norm layer on a widened residual stream: read, transform, write, twice."""
+    b = Body()
+    b.add("x", "Input", label="residual streams", shape=["B", "T", "$N", "$D"])
+    prev = "x"
+    for part, (typ, params) in enumerate((("Attention", dict(dim="$D", heads="$H", causal=True, rope=True, bias=False)),
+                                          ("GatedMLP", dict(dim="$D", hidden="$F", act="silu")))):
+        b.add(f"read{part}", "HyperRead", dim="$D", streams="$N")
+        b.add(f"norm{part}", "RMSNorm", dim="$D", eps="$eps")
+        b.add(f"f{part}", typ, **params)
+        b.add(f"write{part}", "HyperWrite", dim="$D", streams="$N")
+        b.chain(prev, f"read{part}", f"norm{part}", f"f{part}")
+        b.wire(prev, f"write{part}.stream")
+        b.wire(f"f{part}", f"write{part}.branch")
+        prev = f"write{part}"
+    b.add("out", "Output")
+    b.chain(prev, "out")
+    return b.block({"D": 1024, "H": 8, "F": 2816, "N": 4, "eps": 1e-6} | defaults,
+                   "Transformer layer on an n-stream residual (mHC, DeepSeek-V4): each sublayer reads a learned mix of the streams and writes back "
+                   "through a doubly stochastic mixing matrix. Widen with HyperExpand before the first layer, sum the streams after the last.")
+
+
 def decoder_block(**defaults) -> dict[str, Any]:
     """Vaswani decoder layer with encoder memory as a side input."""
     b = Body()
@@ -574,11 +638,37 @@ def mamba_130m() -> Graph:
     return _decoder_lm("Mamba-130M", 50280, 768, 24, "mamba_block", mamba_block(), True, 1e-5, label="24× Mamba block")
 
 
+def recurrent_depth_lm() -> Graph:
+    """Geiping et al. 2025: prelude → one core block looped a random number of times → coda."""
+    b = Body()
+    dim, vocab = 512, 32000
+    args = {"D": dim, "H": 8, "KV": 8, "F": 1536, "theta": 10000.0}
+    b.add("tokens", "Input", shape=["B", "T"], dtype="i64", field="x")
+    b.add("embed", "Embedding", num=vocab, dim=dim)
+    b.add("prelude", "Subgraph", label="prelude · 2 layers", graph="layer", repeat=2, args=args)
+    b.add("core", "Subgraph", label="core · looped, 4–16 steps in training", graph="layer", repeat=16, tie_weights=True, inject=True,
+          repeat_train=[4, 16], grad_last=8, exit_tol=0.001, args=args)
+    b.add("coda", "Subgraph", label="coda · 2 layers", graph="layer", repeat=2, args=args)
+    b.add("norm", "RMSNorm", dim=dim, eps=1e-5)
+    b.chain("tokens", "embed")
+    b.wire("embed", "prelude.x")
+    b.wire("prelude.out", "core.x")
+    b.wire("core.out", "coda.x")
+    b.chain("coda.out", "norm")
+    _lm_head(b, "embed", dim, vocab, True, "norm")
+    return b.graph("Recurrent-depth LM", {"layer": llama_block()})
+
+
+def hybrid_deltanet_lm() -> Graph:
+    dim = 1024
+    return _decoder_lm("Hybrid DeltaNet LM", 32000, dim, 4, "hybrid_group", hybrid_group(), True, 1e-6, label="4× group (3 DeltaNet + 1 attention)")
+
+
 def lstm_classifier() -> Graph:
     b = Body()
     b.add("tokens", "Input", shape=["B", "T"], dtype="i64", field="x")
     b.add("embed", "Embedding", num=20000, dim=128)
-    b.add("lstm", "LSTM", **{"input": 128, "hidden": 256, "layers": 2, "bidirectional": True, "dropout": 0.2})
+    b.add("lstm", "LSTM", input=128, hidden=256, layers=2, bidirectional=True, dropout=0.2)
     b.add("drop", "Dropout", p=0.3)
     b.add("head", "Linear", **{"in": 512, "out": 2})
     b.add("loss", "CrossEntropy")
@@ -761,6 +851,11 @@ MODELS = [
     Template("mixtral_8x7b", "Mixtral 8x7B", "model", "language", "32 layers, 8 SwiGLU experts, top-2 softmax routing.", mixtral_8x7b, 46_702_792_704, "mistralai/Mixtral-8x7B-v0.1"),
     Template("llama4_scout", "Llama 4 Scout (text)", "model", "language", "48 layers in iRoPE groups of 4, 16 experts top-1 plus a shared expert.", llama4_scout, None, "computed; the release reports ~109B with the vision encoder"),
     Template("mamba_130m", "Mamba-130M", "model", "sequence", "Gu & Dao 2023: 24 selective state-space blocks, no attention.", mamba_130m, 129_135_360, "state-spaces/mamba-130m"),
+    Template("recurrent_depth_lm", "Recurrent-depth LM", "model", "language",
+             "Geiping et al. 2025: 2 prelude layers, one core layer looped 4–16 times in training (gradients through the last 8), 2 coda layers; "
+             "loop longer at inference to think more.", recurrent_depth_lm),
+    Template("hybrid_deltanet_lm", "Hybrid DeltaNet LM", "model", "language",
+             "Qwen3-Next pattern: 16 layers, 3 of every 4 Gated DeltaNet (linear time), every 4th gated attention.", hybrid_deltanet_lm),
     Template("lstm_classifier", "BiLSTM classifier", "model", "sequence", "Embedding → 2-layer bidirectional LSTM → final state → classes.", lstm_classifier),
     Template("seq2seq", "Transformer (Vaswani base)", "model", "sequence", "Vaswani et al. 2017: 6+6 layers, d=512, cross-attention, sinusoidal positions.", seq2seq_transformer),
     Template("vqvae_mnist", "VQ-VAE · MNIST", "model", "generative", "van den Oord et al. 2017: conv encoder, 512-code codebook, straight-through, conv decoder.", vqvae_mnist),
@@ -781,6 +876,9 @@ BLOCKS = [
     Template("inverted_residual", "MobileNetV2 inverted residual", "block", "convolution", "1×1 expand, 3×3 depthwise, 1×1 project, shortcut.", inverted_residual),
     Template("inverted_residual_proj", "MobileNetV2 inverted residual (stride / channels)", "block", "convolution", "Same without the shortcut; changes channels or stride.", inverted_residual_proj),
     Template("mamba_block", "Mamba block", "block", "sequence", "x + Mamba(RMSNorm(x)).", mamba_block),
+    Template("gated_deltanet_block", "Gated DeltaNet layer", "block", "sequence", "Delta-rule linear attention, then SwiGLU.", gated_deltanet_block),
+    Template("hybrid_group", "Hybrid group (3 DeltaNet + 1 attention)", "block", "sequence", "Qwen3-Next: linear-time layers with one gated attention layer.", hybrid_group),
+    Template("mhc_block", "mHC layer (hyper-connections)", "block", "attention", "Attention and SwiGLU on an n-stream residual.", mhc_block),
 ]
 
 

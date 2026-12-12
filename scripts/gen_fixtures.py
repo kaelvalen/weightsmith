@@ -65,6 +65,14 @@ def cases() -> list[tuple[str, dict]]:
     g["subgraphs"]["cell"]["nodes"].insert(3, {"id": "again", "type": "Subgraph", "params": {"graph": "layer"}})
     g["subgraphs"]["cell"]["edges"] = [["x.out", "fc.in"], ["fc.out", "again.x"], ["again.out", "act.in"], ["act.out", "res.a"], ["x.out", "res.b"], ["res.out", "out.in"]]
     out.append(("subgraph_cycle", g))
+    from node_cases import _loop, unary  # noqa: PLC0415
+
+    out.append(("recurrent_depth_untied", _loop(repeat=3, tie_weights=False, repeat_train=[1, 3])))
+    out.append(("recurrent_depth_bad_range", _loop(repeat=3, repeat_train=[4, 2])))
+    out.append(("mixture_of_depths_bad_capacity", _loop(repeat=2, capacity=1.5)))
+    out.append(("attention_own_kv_without_shared", unary("Attention", ("B", "T", 16), {"dim": 16, "heads": 4, "own_kv": False})))
+    out.append(("attention_bad_rotary_dim", unary("Attention", ("B", "T", 16), {"dim": 16, "heads": 4, "rope": True, "rotary_dim": 3})))
+    out.append(("spectrogram_symbolic_length", unary("Spectrogram", ("B", "L"), {"n_fft": 16, "hop": 8})))
     g = ex("mnist_mlp")
     next(n for n in g["nodes"] if n["id"] == "drop")["disabled"] = True
     out.append(("disable_ok", g))

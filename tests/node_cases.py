@@ -232,8 +232,72 @@ def cases() -> list[tuple[str, dict[str, Any]]]:
         ("loss_CosineEmbedding", loss("CosineEmbedding", {"a": (("B", 8), "f32"), "b": (("B", 8), "f32")})),
         ("loss_AuxLoss", loss("AuxLoss", {"in": (("B", 3), "f32")})),
     ]
+    out += frontier_cases()
     out += block_cases()
     return out
+
+
+def _loop(**params) -> dict[str, Any]:
+    g = looped(inject=params.pop("inject", False), repeat=params.pop("repeat", 3))
+    g["nodes"][1]["params"].update(params)
+    return g
+
+
+def frontier_cases() -> list[tuple[str, dict[str, Any]]]:
+    """Attention options, recurrent depth, Mixture-of-Depths and the nodes in nodes_frontier.py."""
+    kv = {"dim": 16, "heads": 4, "kv_heads": 2, "rope": True, "causal": True}
+    graph_in = [_inp("x", ("B", 5, 6)), _inp("adj", ("B", 5, 5), field="adj")]
+    return [
+        ("Attention_gate_sinks_partial_rope", unary("Attention", SEQ, {**kv, "gate": "head", "sinks": True, "rotary_dim": 2})),
+        ("Attention_gate_channel_sinks_softcap", unary("Attention", SEQ, {"dim": 16, "heads": 2, "gate": "elementwise", "sinks": True, "softcap": 30.0})),
+        ("Attention_shared_kv_value_residual", _g(
+            [_inp("x", SEQ), {"id": "a1", "type": "Attention", "params": kv}, {"id": "a2", "type": "Attention", "params": {**kv, "own_kv": False}},
+             {"id": "a3", "type": "Attention", "params": kv}, {"id": "sum", "type": "Add"}, {"id": "sum2", "type": "Add"}, {"id": "o", "type": "Output"}],
+            [["x.out", "a1.in"], ["x.out", "a2.in"], ["x.out", "a3.in"], ["a1.kv", "a2.shared_kv"], ["a1.kv", "a3.v_first"],
+             ["a2.out", "sum.a"], ["a3.out", "sum.b"], ["sum.out", "sum2.a"], ["a1.out", "sum2.b"], ["sum2.out", "o.in"]])),
+        ("Subgraph_recurrent_depth", _loop(inject=True, repeat=4, repeat_train=[2, 6], grad_last=2, exit_tol=1e-3)),
+        ("Subgraph_mixture_of_depths", _loop(repeat=2, capacity=0.6)),
+        ("Subgraph_untied_truncated", _loop(repeat=3, tie_weights=False, grad_last=1)),
+        ("MoE_bias_balance", unary("MoE", SEQ, {"dim": 16, "hidden": 8, "num_experts": 4, "top_k": 2, "balance": "bias"})),
+        ("ShortConv", unary("ShortConv", SEQ, {"dim": 16, "kernel": 3, "act": "silu", "bias": True})),
+        ("GatedDeltaNet", unary("GatedDeltaNet", SEQ, {"dim": 16, "heads": 2})),
+        ("GatedDeltaNet_kda", unary("GatedDeltaNet", SEQ, {"dim": 16, "heads": 2, "head_dim": 4, "decay": "channel", "conv": 2})),
+        ("MLAttention", unary("MLAttention", SEQ, {"dim": 16, "heads": 2, "kv_lora_rank": 8, "qk_nope_dim": 4, "qk_rope_dim": 4, "v_head_dim": 6, "causal": True})),
+        ("MLAttention_q_lora", unary("MLAttention", SEQ, {"dim": 16, "heads": 2, "q_lora_rank": 8, "kv_lora_rank": 8, "qk_nope_dim": 4, "qk_rope_dim": 2, "v_head_dim": 4})),
+        ("DiffAttention", unary("DiffAttention", SEQ, {"dim": 16, "heads": 2, "causal": True, "depth": 3})),
+        ("WindowAttention", unary("WindowAttention", ("B", 8, 8, 16), {"dim": 16, "heads": 2, "window": 4})),
+        ("WindowAttention_shifted", unary("WindowAttention", ("B", 8, 8, 16), {"dim": 16, "heads": 2, "window": 4, "shift": 2})),
+        ("NGramMemory", _g([_inp("x", SEQ), _inp("ids", ("B", "T"), "i64", field="ids"),
+                            {"id": "n", "type": "NGramMemory", "params": {"dim": 16, "orders": [1, 2, 3], "heads": 2, "table": 64, "mem_dim": 4}},
+                            {"id": "o", "type": "Output"}], [["x.out", "n.in"], ["ids.out", "n.ids"], ["n.out", "o.in"]])),
+        ("ProductKeyMemory", unary("ProductKeyMemory", SEQ, {"dim": 16, "keys": 6, "key_dim": 8, "topk": 3, "heads": 2})),
+        ("HyperConnections", _g([_inp("x", SEQ), {"id": "wide", "type": "HyperExpand", "params": {"streams": 3}},
+                                 {"id": "read", "type": "HyperRead", "params": {"dim": 16, "streams": 3}}, {"id": "fc", "type": "Linear", "params": {"in": 16, "out": 16}},
+                                 {"id": "write", "type": "HyperWrite", "params": {"dim": 16, "streams": 3}},
+                                 {"id": "collapse", "type": "Reduce", "params": {"op": "sum", "dim": 2}}, {"id": "o", "type": "Output"}],
+                                [["x.out", "wide.in"], ["wide.out", "read.in"], ["read.out", "fc.in"], ["wide.out", "write.stream"], ["fc.out", "write.branch"],
+                                 ["write.out", "collapse.in"], ["collapse.out", "o.in"]])),
+        ("LayerNorm2d", unary("LayerNorm2d", IMG, {"channels": 4})),
+        ("FiLM", binary("FiLM", SEQ, ("B", 6), {"dim": 16, "cond_dim": 6}, ports=("in", "cond"))),
+        ("FiLM_channel", binary("FiLM", IMG, ("B", 6), {"dim": 4, "cond_dim": 6, "axis": "channel"}, ports=("in", "cond"))),
+        ("BitLinear", unary("BitLinear", ("B", 8), {"in": 8, "out": 4, "bias": True})),
+        ("KeepTopK", unary("KeepTopK", SEQ, {"k": 3})),
+        ("ConvTranspose1d", unary("ConvTranspose1d", ("B", 4, 10), {"in_channels": 4, "out_channels": 2, "kernel_size": 3, "stride": 2, "padding": 1, "output_padding": 1})),
+        ("ConvTranspose3d", unary("ConvTranspose3d", ("B", 2, 3, 4, 4), {"in_channels": 2, "out_channels": 3})),
+        ("Spectrogram_mel", unary("Spectrogram", ("B", 64), {"n_fft": 16, "hop": 8, "mels": 6, "sample_rate": 800})),
+        ("Spectrogram_linear", unary("Spectrogram", ("B", 64), {"n_fft": 16, "hop": 8, "mels": 0, "log": False})),
+        ("GAT", _g([*graph_in, {"id": "n", "type": "GAT", "params": {"in": 6, "out": 3, "heads": 2}}, {"id": "o", "type": "Output"}],
+                   [["x.out", "n.x"], ["adj.out", "n.adj"], ["n.out", "o.in"]])),
+        ("GAT_mean", _g([*graph_in, {"id": "n", "type": "GAT", "params": {"in": 6, "out": 3, "heads": 2, "concat": False}}, {"id": "o", "type": "Output"}],
+                        [["x.out", "n.x"], ["adj.out", "n.adj"], ["n.out", "o.in"]])),
+        ("GIN", _g([*graph_in, {"id": "n", "type": "GIN", "params": {"in": 6, "out": 3, "hidden": 5}}, {"id": "o", "type": "Output"}],
+                   [["x.out", "n.x"], ["adj.out", "n.adj"], ["n.out", "o.in"]])),
+        ("loss_CrossEntropy_shift", loss("CrossEntropy", {"logits": (("B", "T", 5), "f32"), "target": (("B", "T"), "i64")}, {"shift": 2, "z_loss": 1e-4})),
+        ("loss_CTC", loss("CTC", {"logits": (("B", "T", 8), "f32"), "target": (("B", 3), "i64")}, {"blank": 7})),
+        ("loss_Preference_dpo_ref", loss("PreferenceLoss", {"logits": (("B", 2, "T", 6), "f32"), "target": (("B", 2, "T"), "i64"), "ref": (("B", 2), "f32")})),
+        ("loss_Preference_simpo", loss("PreferenceLoss", {"logits": (("B", 2, "T", 6), "f32"), "target": (("B", 2, "T"), "i64")}, {"method": "simpo", "beta": 2.0})),
+        ("loss_Preference_ipo", loss("PreferenceLoss", {"logits": (("B", 2, "T", 6), "f32"), "target": (("B", 2, "T"), "i64")}, {"method": "ipo"})),
+    ]
 
 
 SMALL_ARGS = {
@@ -249,6 +313,9 @@ SMALL_ARGS = {
     "mamba_block": {"D": 16, "N": 4},
     "inverted_residual": {"C": 4, "T": 2},
     "inverted_residual_proj": {"Cin": 4, "Cout": 6, "S": 2, "T": 3},
+    "gated_deltanet_block": {"D": 16, "H": 2, "F": 24},
+    "hybrid_group": {"D": 16, "H": 4, "KV": 2, "F": 24, "rotary": 2},
+    "mhc_block": {"D": 16, "H": 2, "F": 24, "N": 3},
 }
 
 

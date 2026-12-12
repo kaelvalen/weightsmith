@@ -8,6 +8,7 @@ import { P, binary, float, lastDim, mod, need, norm, rankAtLeast, same, sameFloa
 
 import { MORE_RULES } from "./rules_more";
 import { EXTRA_RULES } from "./rules_extra";
+import { FRONTIER_RULES } from "./rules_frontier";
 
 export type { P };
 
@@ -24,7 +25,7 @@ export interface TypeSpec {
   category: string;
   doc: string;
   inputs: { name: string; optional: boolean; doc: string }[];
-  outputs: { name: string }[];
+  outputs: { name: string; optional?: boolean }[];
   params: Record<string, ParamSpec>;
   loss: boolean;
 }
@@ -195,7 +196,7 @@ export const RULES: Record<string, Rules> = {
   PythonModule: {},
 };
 
-Object.assign(RULES, MORE_RULES, EXTRA_RULES);
+Object.assign(RULES, MORE_RULES, EXTRA_RULES, FRONTIER_RULES);
 
 export const weightsOf = (type: string, p: P) => RULES[type]?.weights?.(p) ?? {};
 export const linearTargetsOf = (type: string, p: P) => RULES[type]?.linearTargets?.(p) ?? {};

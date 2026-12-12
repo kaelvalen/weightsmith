@@ -4581,6 +4581,712 @@
   }
  },
  {
+  "id": "recurrent_depth_lm",
+  "name": "Recurrent-depth LM",
+  "kind": "model",
+  "category": "language",
+  "doc": "Geiping et al. 2025: 2 prelude layers, one core layer looped 4\u201316 times in training (gradients through the last 8), 2 coda layers; loop longer at inference to think more.",
+  "reference": null,
+  "source": "",
+  "graph": {
+   "schema": 1,
+   "name": "Recurrent-depth LM",
+   "nodes": [
+    {
+     "id": "tokens",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T"
+      ],
+      "dtype": "i64",
+      "field": "x"
+     }
+    },
+    {
+     "id": "embed",
+     "type": "Embedding",
+     "params": {
+      "num": 32000,
+      "dim": 512
+     }
+    },
+    {
+     "id": "prelude",
+     "type": "Subgraph",
+     "params": {
+      "graph": "layer",
+      "repeat": 2,
+      "args": {
+       "D": 512,
+       "H": 8,
+       "KV": 8,
+       "F": 1536,
+       "theta": 10000.0
+      }
+     },
+     "label": "prelude \u00b7 2 layers"
+    },
+    {
+     "id": "core",
+     "type": "Subgraph",
+     "params": {
+      "graph": "layer",
+      "repeat": 16,
+      "tie_weights": true,
+      "inject": true,
+      "repeat_train": [
+       4,
+       16
+      ],
+      "grad_last": 8,
+      "exit_tol": 0.001,
+      "args": {
+       "D": 512,
+       "H": 8,
+       "KV": 8,
+       "F": 1536,
+       "theta": 10000.0
+      }
+     },
+     "label": "core \u00b7 looped, 4\u201316 steps in training"
+    },
+    {
+     "id": "coda",
+     "type": "Subgraph",
+     "params": {
+      "graph": "layer",
+      "repeat": 2,
+      "args": {
+       "D": 512,
+       "H": 8,
+       "KV": 8,
+       "F": 1536,
+       "theta": 10000.0
+      }
+     },
+     "label": "coda \u00b7 2 layers"
+    },
+    {
+     "id": "norm",
+     "type": "RMSNorm",
+     "params": {
+      "dim": 512,
+      "eps": 1e-05
+     }
+    },
+    {
+     "id": "lm_head",
+     "type": "Linear",
+     "params": {
+      "in": 512,
+      "out": 32000,
+      "bias": false,
+      "tie_to": "embed"
+     },
+     "label": "lm_head (tied)"
+    },
+    {
+     "id": "loss",
+     "type": "CrossEntropy",
+     "label": "next token"
+    }
+   ],
+   "edges": [
+    [
+     "tokens.out",
+     "embed.in"
+    ],
+    [
+     "embed.out",
+     "prelude.x"
+    ],
+    [
+     "prelude.out",
+     "core.x"
+    ],
+    [
+     "core.out",
+     "coda.x"
+    ],
+    [
+     "coda.out",
+     "norm.in"
+    ],
+    [
+     "norm.out",
+     "lm_head.in"
+    ],
+    [
+     "lm_head.out",
+     "loss.logits"
+    ]
+   ],
+   "subgraphs": {
+    "layer": {
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "T",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "input_norm",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       },
+       "label": "input_layernorm"
+      },
+      {
+       "id": "self_attn",
+       "type": "Attention",
+       "params": {
+        "dim": "$D",
+        "heads": "$H",
+        "kv_heads": "$KV",
+        "head_dim": "$head_dim",
+        "causal": true,
+        "bias": "$qkv_bias",
+        "o_bias": false,
+        "rope": true,
+        "rope_theta": "$theta",
+        "rope_scaling": "$rope_scaling",
+        "qk_norm": "$qk_norm"
+       }
+      },
+      {
+       "id": "res_attn",
+       "type": "Add"
+      },
+      {
+       "id": "post_norm",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       },
+       "label": "post_attention_layernorm"
+      },
+      {
+       "id": "mlp",
+       "type": "GatedMLP",
+       "params": {
+        "dim": "$D",
+        "hidden": "$F",
+        "act": "silu"
+       },
+       "label": "SwiGLU"
+      },
+      {
+       "id": "res_mlp",
+       "type": "Add"
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "res_attn.a"
+      ],
+      [
+       "self_attn.out",
+       "res_attn.b"
+      ],
+      [
+       "res_attn.out",
+       "res_mlp.a"
+      ],
+      [
+       "mlp.out",
+       "res_mlp.b"
+      ],
+      [
+       "x.out",
+       "input_norm.in"
+      ],
+      [
+       "input_norm.out",
+       "self_attn.in"
+      ],
+      [
+       "res_attn.out",
+       "post_norm.in"
+      ],
+      [
+       "post_norm.out",
+       "mlp.in"
+      ],
+      [
+       "res_mlp.out",
+       "out.in"
+      ]
+     ],
+     "params": {
+      "D": 2048,
+      "H": 32,
+      "KV": 8,
+      "F": 8192,
+      "theta": 500000.0,
+      "eps": 1e-05,
+      "qkv_bias": false,
+      "rope_scaling": null,
+      "head_dim": null,
+      "qk_norm": "none"
+     },
+     "doc": "Llama-style decoder layer: RMSNorm \u2192 GQA with RoPE \u2192 residual \u2192 RMSNorm \u2192 SwiGLU \u2192 residual."
+    }
+   }
+  }
+ },
+ {
+  "id": "hybrid_deltanet_lm",
+  "name": "Hybrid DeltaNet LM",
+  "kind": "model",
+  "category": "language",
+  "doc": "Qwen3-Next pattern: 16 layers, 3 of every 4 Gated DeltaNet (linear time), every 4th gated attention.",
+  "reference": null,
+  "source": "",
+  "graph": {
+   "schema": 1,
+   "name": "Hybrid DeltaNet LM",
+   "nodes": [
+    {
+     "id": "tokens",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T"
+      ],
+      "dtype": "i64",
+      "field": "x"
+     }
+    },
+    {
+     "id": "embed",
+     "type": "Embedding",
+     "params": {
+      "num": 32000,
+      "dim": 1024
+     },
+     "label": "embed_tokens"
+    },
+    {
+     "id": "layers",
+     "type": "Subgraph",
+     "params": {
+      "graph": "hybrid_group",
+      "repeat": 4
+     },
+     "label": "4\u00d7 group (3 DeltaNet + 1 attention)"
+    },
+    {
+     "id": "norm",
+     "type": "RMSNorm",
+     "params": {
+      "dim": 1024,
+      "eps": 1e-06
+     },
+     "label": "final norm"
+    },
+    {
+     "id": "lm_head",
+     "type": "Linear",
+     "params": {
+      "in": 1024,
+      "out": 32000,
+      "bias": false,
+      "tie_to": "embed"
+     },
+     "label": "lm_head (tied)"
+    },
+    {
+     "id": "loss",
+     "type": "CrossEntropy",
+     "label": "next token"
+    }
+   ],
+   "edges": [
+    [
+     "tokens.out",
+     "embed.in"
+    ],
+    [
+     "embed.out",
+     "layers.x"
+    ],
+    [
+     "layers.out",
+     "norm.in"
+    ],
+    [
+     "norm.out",
+     "lm_head.in"
+    ],
+    [
+     "lm_head.out",
+     "loss.logits"
+    ]
+   ],
+   "subgraphs": {
+    "hybrid_group": {
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "T",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "norm0",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mix0",
+       "type": "GatedDeltaNet",
+       "params": {
+        "dim": "$D",
+        "heads": "$H"
+       },
+       "label": "layer 0 \u00b7 Gated DeltaNet"
+      },
+      {
+       "id": "res0",
+       "type": "Add"
+      },
+      {
+       "id": "mlp_norm0",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mlp0",
+       "type": "GatedMLP",
+       "params": {
+        "dim": "$D",
+        "hidden": "$F",
+        "act": "silu"
+       },
+       "label": "SwiGLU"
+      },
+      {
+       "id": "res_mlp0",
+       "type": "Add"
+      },
+      {
+       "id": "norm1",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mix1",
+       "type": "GatedDeltaNet",
+       "params": {
+        "dim": "$D",
+        "heads": "$H"
+       },
+       "label": "layer 1 \u00b7 Gated DeltaNet"
+      },
+      {
+       "id": "res1",
+       "type": "Add"
+      },
+      {
+       "id": "mlp_norm1",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mlp1",
+       "type": "GatedMLP",
+       "params": {
+        "dim": "$D",
+        "hidden": "$F",
+        "act": "silu"
+       },
+       "label": "SwiGLU"
+      },
+      {
+       "id": "res_mlp1",
+       "type": "Add"
+      },
+      {
+       "id": "norm2",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mix2",
+       "type": "GatedDeltaNet",
+       "params": {
+        "dim": "$D",
+        "heads": "$H"
+       },
+       "label": "layer 2 \u00b7 Gated DeltaNet"
+      },
+      {
+       "id": "res2",
+       "type": "Add"
+      },
+      {
+       "id": "mlp_norm2",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mlp2",
+       "type": "GatedMLP",
+       "params": {
+        "dim": "$D",
+        "hidden": "$F",
+        "act": "silu"
+       },
+       "label": "SwiGLU"
+      },
+      {
+       "id": "res_mlp2",
+       "type": "Add"
+      },
+      {
+       "id": "norm3",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mix3",
+       "type": "Attention",
+       "params": {
+        "dim": "$D",
+        "heads": "$H",
+        "kv_heads": "$KV",
+        "causal": true,
+        "bias": false,
+        "o_bias": false,
+        "rope": true,
+        "rotary_dim": "$rotary",
+        "qk_norm": "rms",
+        "gate": "elementwise"
+       },
+       "label": "layer 3 \u00b7 gated attention"
+      },
+      {
+       "id": "res3",
+       "type": "Add"
+      },
+      {
+       "id": "mlp_norm3",
+       "type": "RMSNorm",
+       "params": {
+        "dim": "$D",
+        "eps": "$eps"
+       }
+      },
+      {
+       "id": "mlp3",
+       "type": "GatedMLP",
+       "params": {
+        "dim": "$D",
+        "hidden": "$F",
+        "act": "silu"
+       },
+       "label": "SwiGLU"
+      },
+      {
+       "id": "res_mlp3",
+       "type": "Add"
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "norm0.in"
+      ],
+      [
+       "norm0.out",
+       "mix0.in"
+      ],
+      [
+       "x.out",
+       "res0.a"
+      ],
+      [
+       "mix0.out",
+       "res0.b"
+      ],
+      [
+       "res0.out",
+       "mlp_norm0.in"
+      ],
+      [
+       "mlp_norm0.out",
+       "mlp0.in"
+      ],
+      [
+       "res0.out",
+       "res_mlp0.a"
+      ],
+      [
+       "mlp0.out",
+       "res_mlp0.b"
+      ],
+      [
+       "res_mlp0.out",
+       "norm1.in"
+      ],
+      [
+       "norm1.out",
+       "mix1.in"
+      ],
+      [
+       "res_mlp0.out",
+       "res1.a"
+      ],
+      [
+       "mix1.out",
+       "res1.b"
+      ],
+      [
+       "res1.out",
+       "mlp_norm1.in"
+      ],
+      [
+       "mlp_norm1.out",
+       "mlp1.in"
+      ],
+      [
+       "res1.out",
+       "res_mlp1.a"
+      ],
+      [
+       "mlp1.out",
+       "res_mlp1.b"
+      ],
+      [
+       "res_mlp1.out",
+       "norm2.in"
+      ],
+      [
+       "norm2.out",
+       "mix2.in"
+      ],
+      [
+       "res_mlp1.out",
+       "res2.a"
+      ],
+      [
+       "mix2.out",
+       "res2.b"
+      ],
+      [
+       "res2.out",
+       "mlp_norm2.in"
+      ],
+      [
+       "mlp_norm2.out",
+       "mlp2.in"
+      ],
+      [
+       "res2.out",
+       "res_mlp2.a"
+      ],
+      [
+       "mlp2.out",
+       "res_mlp2.b"
+      ],
+      [
+       "res_mlp2.out",
+       "norm3.in"
+      ],
+      [
+       "norm3.out",
+       "mix3.in"
+      ],
+      [
+       "res_mlp2.out",
+       "res3.a"
+      ],
+      [
+       "mix3.out",
+       "res3.b"
+      ],
+      [
+       "res3.out",
+       "mlp_norm3.in"
+      ],
+      [
+       "mlp_norm3.out",
+       "mlp3.in"
+      ],
+      [
+       "res3.out",
+       "res_mlp3.a"
+      ],
+      [
+       "mlp3.out",
+       "res_mlp3.b"
+      ],
+      [
+       "res_mlp3.out",
+       "out.in"
+      ]
+     ],
+     "params": {
+      "D": 1024,
+      "H": 8,
+      "KV": 2,
+      "F": 2816,
+      "rotary": 64,
+      "eps": 1e-06
+     },
+     "doc": "Hybrid group in the Qwen3-Next pattern: 3 linear-time Gated DeltaNet layers, then 1 attention layer with partial RoPE, QK-norm and a sigmoid output gate. Most layers keep a fixed-size state; the fourth recalls exactly."
+    }
+   }
+  }
+ },
+ {
   "id": "lstm_classifier",
   "name": "BiLSTM classifier",
   "kind": "model",
@@ -7435,6 +8141,626 @@
     "eps": 1e-05
    },
    "doc": "Mamba block: x + Mamba(RMSNorm(x))."
+  }
+ },
+ {
+  "id": "gated_deltanet_block",
+  "name": "Gated DeltaNet layer",
+  "kind": "block",
+  "category": "sequence",
+  "doc": "Delta-rule linear attention, then SwiGLU.",
+  "reference": null,
+  "source": "",
+  "block": {
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       "$D"
+      ]
+     }
+    },
+    {
+     "id": "norm",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mixer",
+     "type": "GatedDeltaNet",
+     "params": {
+      "dim": "$D",
+      "heads": "$H",
+      "decay": "$decay"
+     }
+    },
+    {
+     "id": "res",
+     "type": "Add"
+    },
+    {
+     "id": "out",
+     "type": "Output"
+    },
+    {
+     "id": "mlp_norm",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mlp",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     },
+     "label": "SwiGLU"
+    },
+    {
+     "id": "res_mlp",
+     "type": "Add"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "norm.in"
+    ],
+    [
+     "norm.out",
+     "mixer.in"
+    ],
+    [
+     "x.out",
+     "res.a"
+    ],
+    [
+     "mixer.out",
+     "res.b"
+    ],
+    [
+     "res.out",
+     "mlp_norm.in"
+    ],
+    [
+     "mlp_norm.out",
+     "mlp.in"
+    ],
+    [
+     "res.out",
+     "res_mlp.a"
+    ],
+    [
+     "mlp.out",
+     "res_mlp.b"
+    ],
+    [
+     "res_mlp.out",
+     "out.in"
+    ]
+   ],
+   "params": {
+    "D": 1024,
+    "H": 8,
+    "F": 2816,
+    "eps": 1e-06,
+    "decay": "head"
+   },
+   "doc": "Gated DeltaNet layer: a linear-time delta-rule mixer in place of attention, then SwiGLU. decay=channel gives Kimi Delta Attention."
+  }
+ },
+ {
+  "id": "hybrid_group",
+  "name": "Hybrid group (3 DeltaNet + 1 attention)",
+  "kind": "block",
+  "category": "sequence",
+  "doc": "Qwen3-Next: linear-time layers with one gated attention layer.",
+  "reference": null,
+  "source": "",
+  "block": {
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       "$D"
+      ]
+     }
+    },
+    {
+     "id": "norm0",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mix0",
+     "type": "GatedDeltaNet",
+     "params": {
+      "dim": "$D",
+      "heads": "$H"
+     },
+     "label": "layer 0 \u00b7 Gated DeltaNet"
+    },
+    {
+     "id": "res0",
+     "type": "Add"
+    },
+    {
+     "id": "mlp_norm0",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mlp0",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     },
+     "label": "SwiGLU"
+    },
+    {
+     "id": "res_mlp0",
+     "type": "Add"
+    },
+    {
+     "id": "norm1",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mix1",
+     "type": "GatedDeltaNet",
+     "params": {
+      "dim": "$D",
+      "heads": "$H"
+     },
+     "label": "layer 1 \u00b7 Gated DeltaNet"
+    },
+    {
+     "id": "res1",
+     "type": "Add"
+    },
+    {
+     "id": "mlp_norm1",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mlp1",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     },
+     "label": "SwiGLU"
+    },
+    {
+     "id": "res_mlp1",
+     "type": "Add"
+    },
+    {
+     "id": "norm2",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mix2",
+     "type": "GatedDeltaNet",
+     "params": {
+      "dim": "$D",
+      "heads": "$H"
+     },
+     "label": "layer 2 \u00b7 Gated DeltaNet"
+    },
+    {
+     "id": "res2",
+     "type": "Add"
+    },
+    {
+     "id": "mlp_norm2",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mlp2",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     },
+     "label": "SwiGLU"
+    },
+    {
+     "id": "res_mlp2",
+     "type": "Add"
+    },
+    {
+     "id": "norm3",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mix3",
+     "type": "Attention",
+     "params": {
+      "dim": "$D",
+      "heads": "$H",
+      "kv_heads": "$KV",
+      "causal": true,
+      "bias": false,
+      "o_bias": false,
+      "rope": true,
+      "rotary_dim": "$rotary",
+      "qk_norm": "rms",
+      "gate": "elementwise"
+     },
+     "label": "layer 3 \u00b7 gated attention"
+    },
+    {
+     "id": "res3",
+     "type": "Add"
+    },
+    {
+     "id": "mlp_norm3",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "mlp3",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     },
+     "label": "SwiGLU"
+    },
+    {
+     "id": "res_mlp3",
+     "type": "Add"
+    },
+    {
+     "id": "out",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "norm0.in"
+    ],
+    [
+     "norm0.out",
+     "mix0.in"
+    ],
+    [
+     "x.out",
+     "res0.a"
+    ],
+    [
+     "mix0.out",
+     "res0.b"
+    ],
+    [
+     "res0.out",
+     "mlp_norm0.in"
+    ],
+    [
+     "mlp_norm0.out",
+     "mlp0.in"
+    ],
+    [
+     "res0.out",
+     "res_mlp0.a"
+    ],
+    [
+     "mlp0.out",
+     "res_mlp0.b"
+    ],
+    [
+     "res_mlp0.out",
+     "norm1.in"
+    ],
+    [
+     "norm1.out",
+     "mix1.in"
+    ],
+    [
+     "res_mlp0.out",
+     "res1.a"
+    ],
+    [
+     "mix1.out",
+     "res1.b"
+    ],
+    [
+     "res1.out",
+     "mlp_norm1.in"
+    ],
+    [
+     "mlp_norm1.out",
+     "mlp1.in"
+    ],
+    [
+     "res1.out",
+     "res_mlp1.a"
+    ],
+    [
+     "mlp1.out",
+     "res_mlp1.b"
+    ],
+    [
+     "res_mlp1.out",
+     "norm2.in"
+    ],
+    [
+     "norm2.out",
+     "mix2.in"
+    ],
+    [
+     "res_mlp1.out",
+     "res2.a"
+    ],
+    [
+     "mix2.out",
+     "res2.b"
+    ],
+    [
+     "res2.out",
+     "mlp_norm2.in"
+    ],
+    [
+     "mlp_norm2.out",
+     "mlp2.in"
+    ],
+    [
+     "res2.out",
+     "res_mlp2.a"
+    ],
+    [
+     "mlp2.out",
+     "res_mlp2.b"
+    ],
+    [
+     "res_mlp2.out",
+     "norm3.in"
+    ],
+    [
+     "norm3.out",
+     "mix3.in"
+    ],
+    [
+     "res_mlp2.out",
+     "res3.a"
+    ],
+    [
+     "mix3.out",
+     "res3.b"
+    ],
+    [
+     "res3.out",
+     "mlp_norm3.in"
+    ],
+    [
+     "mlp_norm3.out",
+     "mlp3.in"
+    ],
+    [
+     "res3.out",
+     "res_mlp3.a"
+    ],
+    [
+     "mlp3.out",
+     "res_mlp3.b"
+    ],
+    [
+     "res_mlp3.out",
+     "out.in"
+    ]
+   ],
+   "params": {
+    "D": 1024,
+    "H": 8,
+    "KV": 2,
+    "F": 2816,
+    "rotary": 64,
+    "eps": 1e-06
+   },
+   "doc": "Hybrid group in the Qwen3-Next pattern: 3 linear-time Gated DeltaNet layers, then 1 attention layer with partial RoPE, QK-norm and a sigmoid output gate. Most layers keep a fixed-size state; the fourth recalls exactly."
+  }
+ },
+ {
+  "id": "mhc_block",
+  "name": "mHC layer (hyper-connections)",
+  "kind": "block",
+  "category": "attention",
+  "doc": "Attention and SwiGLU on an n-stream residual.",
+  "reference": null,
+  "source": "",
+  "block": {
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       "T",
+       "$N",
+       "$D"
+      ]
+     },
+     "label": "residual streams"
+    },
+    {
+     "id": "read0",
+     "type": "HyperRead",
+     "params": {
+      "dim": "$D",
+      "streams": "$N"
+     }
+    },
+    {
+     "id": "norm0",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "f0",
+     "type": "Attention",
+     "params": {
+      "dim": "$D",
+      "heads": "$H",
+      "causal": true,
+      "rope": true,
+      "bias": false
+     }
+    },
+    {
+     "id": "write0",
+     "type": "HyperWrite",
+     "params": {
+      "dim": "$D",
+      "streams": "$N"
+     }
+    },
+    {
+     "id": "read1",
+     "type": "HyperRead",
+     "params": {
+      "dim": "$D",
+      "streams": "$N"
+     }
+    },
+    {
+     "id": "norm1",
+     "type": "RMSNorm",
+     "params": {
+      "dim": "$D",
+      "eps": "$eps"
+     }
+    },
+    {
+     "id": "f1",
+     "type": "GatedMLP",
+     "params": {
+      "dim": "$D",
+      "hidden": "$F",
+      "act": "silu"
+     }
+    },
+    {
+     "id": "write1",
+     "type": "HyperWrite",
+     "params": {
+      "dim": "$D",
+      "streams": "$N"
+     }
+    },
+    {
+     "id": "out",
+     "type": "Output"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "read0.in"
+    ],
+    [
+     "read0.out",
+     "norm0.in"
+    ],
+    [
+     "norm0.out",
+     "f0.in"
+    ],
+    [
+     "x.out",
+     "write0.stream"
+    ],
+    [
+     "f0.out",
+     "write0.branch"
+    ],
+    [
+     "write0.out",
+     "read1.in"
+    ],
+    [
+     "read1.out",
+     "norm1.in"
+    ],
+    [
+     "norm1.out",
+     "f1.in"
+    ],
+    [
+     "write0.out",
+     "write1.stream"
+    ],
+    [
+     "f1.out",
+     "write1.branch"
+    ],
+    [
+     "write1.out",
+     "out.in"
+    ]
+   ],
+   "params": {
+    "D": 1024,
+    "H": 8,
+    "F": 2816,
+    "N": 4,
+    "eps": 1e-06
+   },
+   "doc": "Transformer layer on an n-stream residual (mHC, DeepSeek-V4): each sublayer reads a learned mix of the streams and writes back through a doubly stochastic mixing matrix. Widen with HyperExpand before the first layer, sum the streams after the last."
   }
  }
 ]

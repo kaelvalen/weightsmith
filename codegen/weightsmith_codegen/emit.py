@@ -138,7 +138,7 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
             b = ", bias=True" if p.get("bias") else ""
             return f"GatedMLP({p['dim']}, {p['hidden']}, {out}, act={_r(p['act'])}{b})", {"GatedMLP"}
         case "MoE":
-            extra = _kw(p, "router", "softmax") + _kw(p, "shared_hidden", 0)
+            extra = _kw(p, "router", "softmax") + _kw(p, "shared_hidden", 0) + _kw(p, "balance", "none")
             return f"MoE({p['dim']}, {p['hidden']}, num_experts={p['num_experts']}, top_k={p['top_k']}{extra})", _NEEDS["MoE"]
         case "Attention":
             extra = ""
@@ -149,6 +149,7 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
             if p.get("rope"):
                 extra += f", rope=True, rope_theta={_r(p['rope_theta'])}"
             extra += _kw(p, "rope_scaling", None) + _kw(p, "qk_norm", "none") + _kw(p, "chunk", 0) + _kw(p, "nope_temp", False) + _kw(p, "softcap", 0.0) + _kw(p, "head_dim", None)
+            extra += _kw(p, "rotary_dim", None) + _kw(p, "gate", "none") + _kw(p, "sinks", False) + _kw(p, "own_kv", True)
             return (
                 f"Attention({p['dim']}, heads={p['heads']}{extra}, causal={p['causal']}, dropout={_r(p['dropout'])}, bias={p['bias']})",
                 {"Attention"},
@@ -199,6 +200,43 @@ def _module_ctor(t: str, p: dict[str, Any]) -> tuple[str | None, set[str]]:
             return f"VectorQuantizer({p['codes']}, {p['dim']}{_kw(p, 'beta', 0.25)})", {"VectorQuantizer"}
         case "GraphConv":
             return f"GraphConv({p['in']}, {p['out']}{_kw(p, 'bias', True)})", {"GraphConv"}
+        case "ShortConv":
+            return f"ShortConv({p['dim']}{_kw(p, 'kernel', 4)}{_kw(p, 'act', 'none')}{_kw(p, 'bias', False)})", {"ShortConv"}
+        case "GatedDeltaNet":
+            extra = _kw(p, "heads", 4) + _kw(p, "head_dim", None) + _kw(p, "conv", 4) + _kw(p, "decay", "head")
+            return f"GatedDeltaNet({p['dim']}{extra})", {"GatedDeltaNet"}
+        case "MLAttention":
+            extra = "".join(_kw(p, k, d) for k, d in (("heads", 8), ("q_lora_rank", 0), ("kv_lora_rank", 64), ("qk_nope_dim", 32),
+                                                      ("qk_rope_dim", 16), ("v_head_dim", 32), ("rope_theta", 10000.0), ("causal", False)))
+            return f"MLAttention({p['dim']}{extra})", {"MLAttention"}
+        case "DiffAttention":
+            return f"DiffAttention({p['dim']}{_kw(p, 'heads', 4)}{_kw(p, 'causal', False)}{_kw(p, 'depth', 0)})", {"DiffAttention"}
+        case "WindowAttention":
+            return f"WindowAttention({p['dim']}{_kw(p, 'heads', 4)}{_kw(p, 'window', 7)}{_kw(p, 'shift', 0)})", {"WindowAttention"}
+        case "NGramMemory":
+            extra = f", orders={list(p['orders'])!r}" + _kw(p, "heads", 4) + _kw(p, "table", 4096) + _kw(p, "mem_dim", 32)
+            return f"NGramMemory({p['dim']}{extra})", {"NGramMemory"}
+        case "ProductKeyMemory":
+            extra = _kw(p, "keys", 64) + _kw(p, "key_dim", 64) + _kw(p, "topk", 8) + _kw(p, "heads", 1)
+            return f"ProductKeyMemory({p['dim']}{extra})", {"ProductKeyMemory"}
+        case "HyperRead" | "HyperWrite":
+            return f"{t}({p['dim']}{_kw(p, 'streams', 4)})", {"Hyper"}
+        case "LayerNorm2d":
+            return f"LayerNorm2d({p['channels']}, eps={_r(p['eps'])})", {"LayerNorm2d"}
+        case "FiLM":
+            return f"FiLM({p['dim']}, {p['cond_dim']}{_kw(p, 'axis', 'last')})", {"FiLM"}
+        case "BitLinear":
+            return f"BitLinear({p['in']}, {p['out']}, bias={p['bias']})", {"BitLinear"}
+        case "ConvTranspose1d" | "ConvTranspose3d":
+            extra = _kw(p, "padding", 0) + _kw(p, "output_padding", 0) + _kw(p, "bias", True)
+            return f"nn.{t}({p['in_channels']}, {p['out_channels']}, kernel_size={p['kernel_size']}, stride={p['stride']}{extra})", set()
+        case "Spectrogram":
+            extra = _kw(p, "n_fft", 400) + _kw(p, "hop", 160) + _kw(p, "mels", 80) + _kw(p, "sample_rate", 16000) + _kw(p, "log", True)
+            return f"Spectrogram({extra.lstrip(', ')})", {"Spectrogram"}
+        case "GAT":
+            return f"GAT({p['in']}, {p['out']}{_kw(p, 'heads', 4)}{_kw(p, 'concat', True)})", {"GAT"}
+        case "GIN":
+            return f"GIN({p['in']}, {p['out']}{_kw(p, 'hidden', None)})", {"GIN"}
         case "DiffusionForward":
             extra = _kw(p, "steps", 1000) + _kw(p, "schedule", "linear") + _kw(p, "beta_start", 1e-4) + _kw(p, "beta_end", 0.02)
             return f"DiffusionForward({extra.lstrip(', ')})", {"DiffusionForward"}
@@ -214,19 +252,21 @@ _MODULE_CALL = {
     "BatchNorm2d", "GroupNorm", "InstanceNorm2d", "MLP", "GatedMLP", "MoE", "Mamba", "Dropout", "DropPath",
     "LSTM", "GRU", "RNN", "Dropout2d", "PReLU", "Swish", "MaxPool3d", "AvgPool3d", "AdaptiveMaxPool1d", "AdaptiveMaxPool2d",
     "BatchNorm3d", "LayerScale", "DyT", "SqueezeExcite", "ALiBi", "SlidingWindowBias", "LinearAttention", "TimestepEmbedding", "VectorQuantizer",
-    "DiffusionForward",
+    "DiffusionForward", "ShortConv", "GatedDeltaNet", "MLAttention", "DiffAttention", "WindowAttention", "ProductKeyMemory",
+    "HyperRead", "LayerNorm2d", "BitLinear", "ConvTranspose1d", "ConvTranspose3d", "Spectrogram",
 }
 
 
-def _expr(t: str, p: dict[str, Any], mod: str, a: dict[str, str], rank: int | None = None, mask_rank: int | None = None) -> str:
+def _expr(t: str, p: dict[str, Any], mod: str, a: dict[str, str], rank: int | None = None, mask_rank: int | None = None,
+          outs: list[str] | None = None) -> str:
     """Forward expression. ``a`` maps input port name → variable."""
     x = a.get("in")
     if t in _MODULE_CALL:
         return f"{mod}({x})"
     match t:
         case "Attention":
-            extra = "".join(f", {k}={a[k]}" for k in ("bias", "mask") if a.get(k))
-            return f"{mod}({x}{extra})"
+            extra = "".join(f", {k}={a[k]}" for k in ("bias", "mask", "shared_kv", "v_first") if a.get(k))
+            return f"{mod}({x}{extra}{', return_kv=True' if outs and 'kv' in outs else ''})"
         case "CrossAttention":
             return f"{mod}({x}, {a['context']})"
         case "AdaLN":
@@ -318,8 +358,18 @@ def _expr(t: str, p: dict[str, Any], mod: str, a: dict[str, str], rank: int | No
             return f"{x}.mean(dim={p['dim']})"
         case "Parameter":
             return f"{mod}()"
-        case "GraphConv":
+        case "GraphConv" | "GAT" | "GIN":
             return f"{mod}({a['x']}, {a['adj']})"
+        case "NGramMemory":
+            return f"{mod}({x}, {a['ids']})"
+        case "FiLM":
+            return f"{mod}({x}, {a['cond']})"
+        case "HyperWrite":
+            return f"{mod}({a['stream']}, {a['branch']})"
+        case "HyperExpand":
+            return f"torch.stack([{x}] * {p['streams']}, dim=-2)"
+        case "KeepTopK":
+            return f"{x} * ({x} >= {x}.topk({p['k']}, dim=-1).values[..., -1:])"
         case "ReLU6":
             return f"F.relu6({x})"
         case "HardTanh":
@@ -389,12 +439,24 @@ def _loss_expr(t: str, p: dict[str, Any], a: dict[str, str]) -> str:
         case "CrossEntropy":
             ls = f", label_smoothing={_r(p['label_smoothing'])}" if p["label_smoothing"] else ""
             ls += f", ignore_index={p['ignore_index']}" if p.get("ignore_index", -100) != -100 else ""
-            ce = f"F.cross_entropy({a['logits']}.flatten(0, -2).float(), {a['target']}.flatten(){ls})"
+            k = p.get("shift", 0)  # multi-token prediction: logits at t predict the target at t + k
+            lg = f"{a['logits']}[:, :-{k}]" if k else a["logits"]
+            tg = f"{a['target']}[:, {k}:]" if k else a["target"]
+            ce = f"F.cross_entropy({lg}.flatten(0, -2).float(), {tg}.flatten(){ls})"
             if not p.get("z_loss"):
                 return ce
             # z-loss on the positions that have a target, like the cross-entropy itself
-            keep = f"{a['target']}.flatten() != {p.get('ignore_index', -100)}"
-            return f"{ce} + {_r(p['z_loss'])} * {a['logits']}.flatten(0, -2).float().logsumexp(-1)[{keep}].pow(2).mean()"
+            keep = f"{tg}.flatten() != {p.get('ignore_index', -100)}"
+            return f"{ce} + {_r(p['z_loss'])} * {lg}.flatten(0, -2).float().logsumexp(-1)[{keep}].pow(2).mean()"
+        case "CTC":
+            lg, tg = a["logits"], a["target"]
+            lens = f"torch.full(({lg}.shape[0],), {lg}.shape[1], dtype=torch.long, device={lg}.device)"
+            return (f"F.ctc_loss({lg}.float().log_softmax(-1).transpose(0, 1), {tg}.clamp(min=0), {lens}, ({tg} != {p['pad']}).sum(1), "
+                    f"blank={p['blank']}, zero_infinity=True)")
+        case "PreferenceLoss":
+            ref = f", {a['ref']}" if a.get("ref") else ""
+            return (f"preference_loss({a['logits']}, {a['target']}{ref}, method={p['method']!r}, beta={_r(p['beta'])}, "
+                    f"gamma={_r(p['gamma'])}, ignore_index={p['ignore_index']})")
         case "MSE":
             return f"F.mse_loss({a['pred']}.float(), {a['target']}.float())"
         case "BCEWithLogits":
@@ -476,6 +538,10 @@ def _emit_init(e: Emitter, body: Body, subclasses: dict[str, str], ind: str) -> 
                 e.emit(f"{ind}self.{name} = {cls}({kw})  # node: {nid} · applied {p['repeat']}× with tied weights", tag)
             else:
                 e.emit(f"{ind}self.{name} = nn.ModuleList([{cls}({kw}) for _ in range({p['repeat']})])  # node: {nid}", tag)
+            if p.get("capacity", 1.0) < 1:
+                first = body.analysis.signatures[nid]["inputs"][0]
+                d = body.analysis.ports[f"{nid}.{first}"].shape[-1]
+                e.emit(f"{ind}self.{name}_router = nn.Linear({d}, 1, bias=False)  # node: {nid} · Mixture-of-Depths router", tag)
         elif t == "PythonModule":
             kwargs = ", ".join(f"{k}={_r(v)}" for k, v in (p.get("init") or {}).items())
             body.user_code[p["class_name"]] = p["code"]
@@ -550,6 +616,10 @@ def _emit_forward(e: Emitter, body: Body, ind: str, var_of_input: dict[str, str]
         if t == "Output" or nt.loss:
             continue
         outs = sig["outputs"]
+        if t not in ("Subgraph", "PythonModule"):  # optional outputs exist only when connected
+            extra = {o.name for o in nt.outputs if o.optional}
+            used = {src for src, _ in body.edges}
+            outs = [o for o in outs if o not in extra or f"{nid}.{o}" in used]
         target = name if len(outs) == 1 else ", ".join(f"{name}_{o}" for o in outs)
         note = _shape_note(body.analysis, nid, outs[0]) if len(outs) == 1 and not body.symbolic else ""
         if n.get("disabled"):
@@ -557,7 +627,10 @@ def _emit_forward(e: Emitter, body: Body, ind: str, var_of_input: dict[str, str]
             e.emit(f"{ind}{name} = {first}  # node: {nid} · disabled (ablation){note}", tag)
             var[f"{nid}.{outs[0]}"] = name
             continue
-        if t == "Subgraph":
+        if t == "Subgraph" and _depth_features(p):
+            body.blocks |= {"route_tokens"} if p.get("capacity", 1.0) < 1 else set()
+            _emit_depth_loop(e, p, name, nid, tag, ind, target, [args[i] for i in sig["inputs"]], len(outs), note)
+        elif t == "Subgraph":
             call_args = ", ".join(args[i] for i in sig["inputs"])
             if p["repeat"] == 1:
                 e.emit(f"{ind}{target} = self.{name}({call_args})  # node: {nid}{note}", tag)
@@ -589,10 +662,47 @@ def _emit_forward(e: Emitter, body: Body, ind: str, var_of_input: dict[str, str]
             msrc = body.analysis.ports.get(f"{nid}.mask")
             rank = len(src.shape) if src is not None else None
             mrank = len(msrc.shape) if msrc is not None else None
-            e.emit(f"{ind}{target} = {_expr(t, p, 'self.' + name, args, rank, mrank)}  # node: {nid}{note}", tag)
+            e.emit(f"{ind}{target} = {_expr(t, p, 'self.' + name, args, rank, mrank, outs)}  # node: {nid}{note}", tag)
         for o in outs:
             var[f"{nid}.{o}"] = name if len(outs) == 1 else f"{name}_{o}"
     return var
+
+
+def _depth_features(p: dict[str, Any]) -> bool:
+    return bool(p.get("repeat_train") or p.get("grad_last") or p.get("exit_tol") or p.get("capacity", 1.0) < 1)
+
+
+def _emit_depth_loop(e: Emitter, p: dict[str, Any], name: str, nid: str, tag: str, ind: str, target: str,
+                     args: list[str], n_out: int, note: str) -> None:
+    """A Subgraph repeated with recurrent-depth or Mixture-of-Depths settings, written out as one loop."""
+    carried, side = args[:n_out], args[n_out:]
+    names = [v.strip() for v in target.split(",")]
+    e.emit(f"{ind}{target} = {', '.join(carried)}  # node: {nid}", tag)
+    if p.get("inject"):
+        e.emit(f"{ind}{', '.join(f'{v}_x0' for v in names)} = {', '.join(carried)}  # node: {nid} · the input, added back every repeat", tag)
+    steps = str(p["repeat"])
+    if p.get("repeat_train"):
+        lo, hi = p["repeat_train"]
+        steps = f"{name}_steps"
+        e.emit(f"{ind}{steps} = int(torch.randint({lo}, {hi + 1}, (), device='cpu')) if self.training else {p['repeat']}  # node: {nid} · recurrent depth", tag)
+    blk = f"self.{name}" if p["tie_weights"] or p["repeat"] == 1 else f"self.{name}[k]"
+    e.emit(f"{ind}for k in range({steps}):  # node: {nid}", tag)
+    fed = [f"{v} if k == 0 else {v} + {v}_x0" for v in names] if p.get("inject") else names
+    if p.get("capacity", 1.0) < 1:
+        call = f"route_tokens(self.{name}_router, {blk}, {fed[0]}, {_r(p['capacity'])})"
+    else:
+        call = f"{blk}({', '.join([*fed, *side])})"
+    inner = ind + "    "
+    if p.get("grad_last"):
+        e.emit(f"{inner}with torch.set_grad_enabled(torch.is_grad_enabled() and k >= {steps} - {p['grad_last']}):  # node: {nid} · truncated backprop", tag)
+        inner += "    "
+    e.emit(f"{inner}{name}_step = {call}  # node: {nid}{note}", tag)
+    if p.get("exit_tol"):
+        new, old = (f"{name}_step" if n_out == 1 else f"{name}_step[0]"), names[0]
+        e.emit(f"{ind}    if not self.training and ({new} - {old}).norm() <= {_r(p['exit_tol'])} * {old}.norm():  # node: {nid} · converged", tag)
+        e.emit(f"{ind}        {target} = {name}_step", tag)
+        e.emit(f"{ind}        break", tag)
+    e.emit(f"{ind}    {target} = {name}_step  # node: {nid}", tag)
 
 
 @dataclass
@@ -691,7 +801,7 @@ def _used_subgraphs(nodes: list[ir.Node], subs: dict[str, Any]) -> list[str]:
     def visit(name: str) -> None:
         if name in out:
             return
-        for m in sorted((m["params"]["graph"] for m in subs[name]["nodes"] if m["type"] == "Subgraph")):
+        for m in sorted(m["params"]["graph"] for m in subs[name]["nodes"] if m["type"] == "Subgraph"):
             visit(m)
         out.append(name)
 
@@ -827,6 +937,8 @@ def _render_model(e: Emitter, body: Body, graph: ir.Graph, subclasses: dict[str,
                     args[port] = py_name(p["target_field"])
             lname = py_name(lid)
             e.emit(f"{ind}{lname} = {_loss_expr(n['type'], p, args)}  # node: {lid}", lid)
+            if n["type"] == "PreferenceLoss":
+                body.blocks.add("preference_loss")
             if len(losses) > 1:
                 e.emit(f"{ind}out[{lid!r}] = {lname}", lid)
             terms.append(lname if p["weight"] == 1 else f"{_r(p['weight'])} * {lname}")

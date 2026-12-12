@@ -49,7 +49,7 @@ const ADAPT_DEFAULTS: Record<string, Partial<Adapt>> = {
 export const adaptDefaults = (kind: string): Partial<Adapt> => ({ ...(ADAPT_DEFAULTS[kind] ?? {}) });
 
 // integer parameters that may be negative (Python-style indexing from the end)
-const SIGNED_PARAMS = new Set(["dim", "start_dim", "end_dim", "dim0", "dim1", "index", "start", "end", "ignore_index"]);
+const SIGNED_PARAMS = new Set(["dim", "start_dim", "end_dim", "dim0", "dim1", "index", "start", "end", "ignore_index", "pad"]);
 
 const KEYWORDS = new Set(
   "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
@@ -377,6 +377,8 @@ function body(
     for (const [port, t] of Object.entries(outs)) ports[`${id}.${port}`] = { shape: env.resolveShape(t.shape), dtype: t.dtype };
     if (TYPES[n.type].loss && !n.disabled) losses.push(id);
     params[id] = countParams(n, p, sub);
+    const r = n.type === "Subgraph" ? routerParams(p, ins) : 0;
+    if (r) params[id] = { ...params[id], total: params[id].total + r, trainable: params[id].trainable + (n.trainable === false ? 0 : r) };
   }
   for (const k of Object.keys(ports)) ports[k] = { shape: env.resolveShape(ports[k].shape), dtype: ports[k].dtype };
 
@@ -387,8 +389,9 @@ function body(
     for (const id of order) {
       const t = TYPES[byId.get(id)!.type];
       if (!t || t.loss || t.type === "Output") continue;
+      const extra = new Set(t.outputs.filter((o) => o.optional).map((o) => o.name)); // produced only when connected
       for (const port of signatures[id].outputs)
-        if (!used.has(`${id}.${port}`)) issues.push(issue("unused_output", `output '${port}' is not used`, id, port, null, "warning"));
+        if (!used.has(`${id}.${port}`) && !extra.has(port)) issues.push(issue("unused_output", `output '${port}' is not used`, id, port, null, "warning"));
     }
   }
   return finish({ issues, ports, params, order, signatures, losses, subgraphs: subs });
@@ -422,6 +425,32 @@ function disabledOuts(
   return { [sig.outputs[0]]: x };
 }
 
+/** Recurrent depth and Mixture-of-Depths settings; returns the most repeats a training step may run. */
+function checkDepth(p: Record<string, any>, inIds: string[], outIds: string[], ins: Record<string, TensorType | null>): number {
+  const rt = p.repeat_train;
+  if (rt != null) {
+    if (!(Array.isArray(rt) && rt.length === 2 && rt.every((v) => Number.isInteger(v)) && 1 <= rt[0] && rt[0] <= rt[1]))
+      throw new ShapeError("repeat_train must be [min, max] with 1 ≤ min ≤ max");
+    if (!p.tie_weights) throw new ShapeError("repeat_train needs tie_weights: a random number of repeats has to reuse one block");
+  }
+  if ((p.grad_last ?? 0) < 0 || (p.exit_tol ?? 0) < 0) throw new ShapeError("grad_last and exit_tol cannot be negative");
+  const cap = p.capacity ?? 1;
+  if (!(cap > 0 && cap <= 1)) throw new ShapeError(`capacity=${cap} must be in (0, 1]`);
+  if (cap < 1) {
+    const x = inIds.length === 1 && outIds.length === 1 ? ins[inIds[0]] : null;
+    if (!x || x.shape.length !== 3 || typeof x.shape[2] !== "number")
+      throw new ShapeError("capacity < 1 (Mixture-of-Depths) routes the tokens of one B×T×D input with a known D, to one output");
+  }
+  return rt ? rt[1] : 1;
+}
+
+/** Mixture-of-Depths router, nn.Linear(D, 1) outside the block. */
+function routerParams(p: Record<string, any>, ins: Record<string, TensorType | null>): number {
+  if ((p.capacity ?? 1) >= 1) return 0;
+  const x = Object.values(ins).find((v) => v);
+  return x!.shape[x!.shape.length - 1] as number;
+}
+
 function inferSubgraph(
   p: Record<string, any>,
   ins: Record<string, TensorType | null>,
@@ -437,7 +466,7 @@ function inferSubgraph(
   }
   const inIds: string[] = b.nodes.filter((m: Node) => m.type === "Input").map((m: Node) => m.id);
   const outIds: string[] = b.nodes.filter((m: Node) => m.type === "Output").map((m: Node) => m.id);
-  const repeat = p.repeat ?? 1;
+  const repeat = Math.max(p.repeat ?? 1, checkDepth(p, inIds, outIds, ins));
   if (repeat > 1 && outIds.length > inIds.length)
     throw new ShapeError(`repeat=${repeat} needs at least as many inputs as outputs (${inIds.length} vs ${outIds.length})`);
   // with repeat, the first outputs.length inputs are carried; the rest are side inputs fed to every repeat

@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from weightsmith_core import ir
 from weightsmith_core.registry import expand_defaults
 from weightsmith_core.shapes import is_symbol
@@ -243,7 +242,8 @@ def smoke_test(model_py: str, compiled: Compiled, graph: ir.Graph, workdir: Path
         sub = getattr(model, mod_name, None)
         if not isinstance(sub, torch.nn.Module):
             continue
-        params = [p for p in sub.parameters() if id(p) not in owned]
+        router = getattr(model, f"{mod_name}_router", None)  # a Mixture-of-Depths Subgraph's router sits beside its block
+        params = [p for m in (sub, router) if isinstance(m, torch.nn.Module) for p in m.parameters() if id(p) not in owned]
         owned |= {id(p) for p in params}
         total = sum(p.numel() for p in params)
         trainable = sum(p.numel() for p in params if p.requires_grad)
