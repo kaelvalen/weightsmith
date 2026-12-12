@@ -2689,6 +2689,509 @@
   }
  },
  {
+  "name": "nested_subgraphs",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       16
+      ],
+      "field": "x"
+     }
+    },
+    {
+     "id": "proj",
+     "type": "Linear",
+     "params": {
+      "in": 16,
+      "out": 8
+     }
+    },
+    {
+     "id": "layers",
+     "type": "Subgraph",
+     "params": {
+      "graph": "layer",
+      "repeat": 3
+     }
+    },
+    {
+     "id": "head",
+     "type": "Linear",
+     "params": {
+      "in": 8,
+      "out": 4
+     }
+    },
+    {
+     "id": "loss",
+     "type": "CrossEntropy"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "proj.in"
+    ],
+    [
+     "proj.out",
+     "layers.x"
+    ],
+    [
+     "layers.out",
+     "head.in"
+    ],
+    [
+     "head.out",
+     "loss.logits"
+    ]
+   ],
+   "subgraphs": {
+    "layer": {
+     "params": {
+      "D": 8
+     },
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "norm",
+       "type": "LayerNorm",
+       "params": {
+        "dim": "$D"
+       }
+      },
+      {
+       "id": "cells",
+       "type": "Subgraph",
+       "params": {
+        "graph": "cell",
+        "repeat": 2,
+        "args": {
+         "D": "$D"
+        }
+       }
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "norm.in"
+      ],
+      [
+       "norm.out",
+       "cells.x"
+      ],
+      [
+       "cells.out",
+       "out.in"
+      ]
+     ]
+    },
+    "cell": {
+     "params": {
+      "D": 8
+     },
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "fc",
+       "type": "Linear",
+       "params": {
+        "in": "$D",
+        "out": "$D"
+       }
+      },
+      {
+       "id": "act",
+       "type": "GELU"
+      },
+      {
+       "id": "res",
+       "type": "Add"
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "fc.in"
+      ],
+      [
+       "fc.out",
+       "act.in"
+      ],
+      [
+       "act.out",
+       "res.a"
+      ],
+      [
+       "x.out",
+       "res.b"
+      ],
+      [
+       "res.out",
+       "out.in"
+      ]
+     ]
+    }
+   }
+  },
+  "expected": {
+   "ok": true,
+   "errors": [],
+   "ports": {
+    "head.in": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "head.out": {
+     "shape": [
+      "B",
+      4
+     ],
+     "dtype": "f32"
+    },
+    "layers.out": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "layers.x": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "loss.logits": {
+     "shape": [
+      "B",
+      4
+     ],
+     "dtype": "f32"
+    },
+    "loss.loss": {
+     "shape": [],
+     "dtype": "f32"
+    },
+    "proj.in": {
+     "shape": [
+      "B",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "proj.out": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "head": [
+     36,
+     36
+    ],
+    "layers": [
+     480,
+     480
+    ],
+    "loss": [
+     0,
+     0
+    ],
+    "proj": [
+     136,
+     136
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "name": "subgraph_cycle",
+  "graph": {
+   "schema": 1,
+   "nodes": [
+    {
+     "id": "x",
+     "type": "Input",
+     "params": {
+      "shape": [
+       "B",
+       16
+      ],
+      "field": "x"
+     }
+    },
+    {
+     "id": "proj",
+     "type": "Linear",
+     "params": {
+      "in": 16,
+      "out": 8
+     }
+    },
+    {
+     "id": "layers",
+     "type": "Subgraph",
+     "params": {
+      "graph": "layer",
+      "repeat": 3
+     }
+    },
+    {
+     "id": "head",
+     "type": "Linear",
+     "params": {
+      "in": 8,
+      "out": 4
+     }
+    },
+    {
+     "id": "loss",
+     "type": "CrossEntropy"
+    }
+   ],
+   "edges": [
+    [
+     "x.out",
+     "proj.in"
+    ],
+    [
+     "proj.out",
+     "layers.x"
+    ],
+    [
+     "layers.out",
+     "head.in"
+    ],
+    [
+     "head.out",
+     "loss.logits"
+    ]
+   ],
+   "subgraphs": {
+    "layer": {
+     "params": {
+      "D": 8
+     },
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "norm",
+       "type": "LayerNorm",
+       "params": {
+        "dim": "$D"
+       }
+      },
+      {
+       "id": "cells",
+       "type": "Subgraph",
+       "params": {
+        "graph": "cell",
+        "repeat": 2,
+        "args": {
+         "D": "$D"
+        }
+       }
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "norm.in"
+      ],
+      [
+       "norm.out",
+       "cells.x"
+      ],
+      [
+       "cells.out",
+       "out.in"
+      ]
+     ]
+    },
+    "cell": {
+     "params": {
+      "D": 8
+     },
+     "nodes": [
+      {
+       "id": "x",
+       "type": "Input",
+       "params": {
+        "shape": [
+         "B",
+         "$D"
+        ]
+       }
+      },
+      {
+       "id": "fc",
+       "type": "Linear",
+       "params": {
+        "in": "$D",
+        "out": "$D"
+       }
+      },
+      {
+       "id": "act",
+       "type": "GELU"
+      },
+      {
+       "id": "again",
+       "type": "Subgraph",
+       "params": {
+        "graph": "layer"
+       }
+      },
+      {
+       "id": "res",
+       "type": "Add"
+      },
+      {
+       "id": "out",
+       "type": "Output"
+      }
+     ],
+     "edges": [
+      [
+       "x.out",
+       "fc.in"
+      ],
+      [
+       "fc.out",
+       "again.x"
+      ],
+      [
+       "again.out",
+       "act.in"
+      ],
+      [
+       "act.out",
+       "res.a"
+      ],
+      [
+       "x.out",
+       "res.b"
+      ],
+      [
+       "res.out",
+       "out.in"
+      ]
+     ]
+    }
+   }
+  },
+  "expected": {
+   "ok": false,
+   "errors": [
+    "shape@layers."
+   ],
+   "ports": {
+    "layers.x": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "proj.in": {
+     "shape": [
+      "B",
+      16
+     ],
+     "dtype": "f32"
+    },
+    "proj.out": {
+     "shape": [
+      "B",
+      8
+     ],
+     "dtype": "f32"
+    },
+    "x.out": {
+     "shape": [
+      "B",
+      16
+     ],
+     "dtype": "f32"
+    }
+   },
+   "params": {
+    "proj": [
+     136,
+     136
+    ],
+    "x": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
   "name": "disable_ok",
   "graph": {
    "schema": 1,

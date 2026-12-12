@@ -58,6 +58,13 @@ def cases() -> list[tuple[str, dict]]:
     g = ex("mnist_mlp")
     next(n for n in g["nodes"] if n["id"] == "fc1")["disabled"] = True
     out.append(("disable_changes_shape", g))
+    from test_nested_subgraphs import nested  # noqa: PLC0415 - one definition of the nested case
+
+    out.append(("nested_subgraphs", nested()))
+    g = nested()
+    g["subgraphs"]["cell"]["nodes"].insert(3, {"id": "again", "type": "Subgraph", "params": {"graph": "layer"}})
+    g["subgraphs"]["cell"]["edges"] = [["x.out", "fc.in"], ["fc.out", "again.x"], ["again.out", "act.in"], ["act.out", "res.a"], ["x.out", "res.b"], ["res.out", "out.in"]]
+    out.append(("subgraph_cycle", g))
     g = ex("mnist_mlp")
     next(n for n in g["nodes"] if n["id"] == "drop")["disabled"] = True
     out.append(("disable_ok", g))

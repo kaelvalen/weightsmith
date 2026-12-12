@@ -41,6 +41,8 @@ function CanvasInner() {
   const apply = useStore((s) => s.apply);
   const select = useStore((s) => s.select);
   const setScope = useStore((s) => s.setScope);
+  const scopeTrail = useStore((s) => s.scopeTrail); // a selector returning a fresh array would re-render forever
+  const trail = scopeTrail.length ? scopeTrail : scope ? [scope] : [];
   const full = useAnalysis();
   const allIssues = useIssues();
   const [drag, setDrag] = useState<Record<string, Position>>({});
@@ -274,8 +276,12 @@ function CanvasInner() {
           <button className="link" onClick={() => setScope("")}>
             {graph.name || "graph"}
           </button>
-          <span className="text-muted">/</span>
-          <span>{scope}</span>
+          {trail.map((s) => (
+            <span key={s} className="contents">
+              <span className="text-muted">/</span>
+              {s === scope ? <span>{s}</span> : <button className="link" onClick={() => setScope(s)}>{s}</button>}
+            </span>
+          ))}
         </div>
       )}
       <ReactFlow

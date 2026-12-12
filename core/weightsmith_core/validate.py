@@ -232,7 +232,10 @@ def _analyze_body(
     top: bool,
     bound_inputs: dict[str, TensorType] | None = None,
     env: SymbolEnv | None = None,
+    stack: tuple[str, ...] = (),
 ) -> Analysis:
+    """One body's analysis. `stack` names the subgraph bodies being expanded around it, outermost
+    first: a body may hold Subgraph nodes of its own, but none that lead back into the stack."""
     a = Analysis()
     env = env or SymbolEnv()
 
@@ -255,8 +258,9 @@ def _analyze_body(
         if t.name == "Subgraph" and n.get("params", {}).get("graph") not in subgraphs:
             a.issues.append(Issue("subgraph_missing", f"subgraph '{n.get('params', {}).get('graph')}' is not defined", nid))
             valid_params[nid] = False
-        if t.name == "Subgraph" and not top:
-            a.issues.append(Issue("subgraph_nested", "nested subgraphs are not supported in schema 1", nid))
+        if t.name == "Subgraph" and n.get("params", {}).get("graph") in stack:
+            loop = " → ".join([*stack[stack.index(n["params"]["graph"]) :], n["params"]["graph"]])
+            a.issues.append(Issue("subgraph_cycle", f"subgraph contains itself: {loop}", nid))
             valid_params[nid] = False
         try:
             sigs[nid] = _signature(n, subgraphs, python)
@@ -362,7 +366,7 @@ def _analyze_body(
                 sub.issues.append(Issue("block_param", str(e)))
                 a.subgraphs[name] = sub
                 continue
-            a.subgraphs[name] = _analyze_body(inst["nodes"], inst["edges"], {}, python, top=False)
+            a.subgraphs[name] = _analyze_body(inst["nodes"], inst["edges"], subgraphs, python, top=False, stack=(name,))
 
     # ---- shape inference
     for nid in a.order:
@@ -398,7 +402,7 @@ def _analyze_body(
                 env.unify_shapes(declared.shape, bound_inputs[nid].shape, "out", "subgraph input ")
                 outs = {"out": TensorType(env.resolve_shape(bound_inputs[nid].shape), bound_inputs[nid].dtype)}
             elif t.name == "Subgraph":
-                outs, sub_counts = _infer_subgraph(n, params, ins, subgraphs, python, a)  # type: ignore[arg-type]
+                outs, sub_counts = _infer_subgraph(n, params, ins, subgraphs, python, a, stack)  # type: ignore[arg-type]
             elif t.name == "PythonModule":
                 if python is None:
                     outs = {}
@@ -475,7 +479,7 @@ def _disabled_outs(n, t, ins, outs, inputs, outputs, env, a) -> dict[str, Tensor
     return {outputs[0]: x}
 
 
-def _infer_subgraph(n, params, ins, subgraphs, python, parent: Analysis):
+def _infer_subgraph(n, params, ins, subgraphs, python, parent: Analysis, stack: tuple[str, ...] = ()):
     try:
         body = ir.instantiate(subgraphs[params["graph"]], params.get("args"))
     except ir.ArgError as e:
@@ -491,7 +495,7 @@ def _infer_subgraph(n, params, ins, subgraphs, python, parent: Analysis):
     current = {k: v for k, v in ins.items() if v is not None}
     counts = ParamCount()
     for r in range(min(repeat, 2)):  # a second pass proves the block is shape-stable
-        sub = _analyze_body(body["nodes"], body["edges"], {}, python, top=False, bound_inputs=current)
+        sub = _analyze_body(body["nodes"], body["edges"], subgraphs, python, top=False, bound_inputs=current, stack=(*stack, params["graph"]))
         errs = sub.errors
         if errs:
             first = errs[0]

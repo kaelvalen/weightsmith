@@ -315,8 +315,7 @@ function freeName(taken: Set<string>, base: string): string {
 
 /** Add a block template as a subgraph definition plus one instance node in the current scope. */
 export function insertBlock(g: Graph, scope: string, blockId: string, block: any, at: Position): [Graph, string] {
-  if (scope) return [g, ""]; // nested subgraphs are not part of schema 1
-  const next = clone(g);
+  let next = clone(g);
   next.subgraphs = next.subgraphs ?? {};
   // reuse an identical definition if the graph already has it
   const same = Object.entries(next.subgraphs).find(([, d]) => JSON.stringify({ ...d, layout: undefined }) === JSON.stringify({ ...block, layout: undefined }));
@@ -325,10 +324,28 @@ export function insertBlock(g: Graph, scope: string, blockId: string, block: any
     const laid = ensureLayout({ schema: 1, nodes: block.nodes, edges: block.edges } as Graph);
     next.subgraphs[name] = { nodes: laid.nodes, edges: laid.edges, layout: laid.layout, params: block.params, doc: block.doc } as any;
   }
-  const id = freeName(new Set(next.nodes.map((n) => n.id)), name);
-  next.nodes.push({ id, type: "Subgraph", params: { graph: name, repeat: 1 } });
-  next.layout = { ...(next.layout ?? {}), [id]: freeSpot(next.layout, at) };
+  // the instance goes into the body being edited: blocks may hold blocks
+  let id = "";
+  next = withBody(next, scope, (b) => {
+    id = freeName(new Set(b.nodes.map((n) => n.id)), name);
+    b.nodes.push({ id, type: "Subgraph", params: { graph: name, repeat: 1 } });
+    b.layout = { ...(b.layout ?? {}), [id]: freeSpot(b.layout, at) };
+  });
   return [next, id];
+}
+
+/** groupIntoSubgraph on any body: the selection inside a block becomes a block of its own. */
+export function groupInScope(g: Graph, scope: string, ids: string[], name: string, typeOf?: (ref: string) => { shape: (string | number)[]; dtype: string } | undefined): Graph {
+  if (!scope) return groupIntoSubgraph(g, ids, name, typeOf);
+  const b = getBody(g, scope);
+  const view = { ...g, nodes: b.nodes, edges: b.edges, layout: b.layout } as Graph;
+  const grouped = groupIntoSubgraph(view, ids, name, typeOf);
+  if (grouped === view) return g;
+  return withBody({ ...g, subgraphs: grouped.subgraphs }, scope, (body) => {
+    body.nodes = grouped.nodes;
+    body.edges = grouped.edges as any;
+    body.layout = grouped.layout;
+  });
 }
 
 /** Merge a whole model into the current top-level graph, prefixing ids and block names. */

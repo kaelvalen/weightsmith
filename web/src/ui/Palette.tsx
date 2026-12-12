@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import templates from "../ir/templates.json";
-import { autoLayout, bulkAdapt, getBody, groupIntoSubgraph, moveNodes } from "../ir/ops";
+import { autoLayout, bulkAdapt, getBody, groupInScope, moveNodes } from "../ir/ops";
 import { dissolve } from "../ir/smart";
 import { CATALOG } from "../ir/registry";
 import { useAnalysis, useStore } from "../state/store";
@@ -105,17 +105,19 @@ export function useCommands(): Command[] {
       cmds.push({ id: "copy", label: `Copy ${st.selection.join(", ")}`, hint: shortcut("C"), run: st.copy });
       cmds.push({ id: "dup", label: `Duplicate ${st.selection.join(", ")}`, hint: shortcut("D"), run: st.duplicate });
       cmds.push({ id: "delete", label: `Delete ${st.selection.join(", ")}`, hint: isMac() ? "⌫" : "Del", run: () => st.apply("delete", (gr) => dissolve(gr, st.scope, st.selection)) });
-      if (!st.scope)
-        cmds.push({
-          id: "group",
-          label: "Group selection into a block (subgraph)",
-          run: () => {
-            let i = 1;
-            while (g.subgraphs?.[`block${i}`] || g.nodes.some((n) => n.id === `block${i}`)) i++;
-            st.apply("group into block", (gr) => groupIntoSubgraph(gr, st.selection, `block${i}`, (ref) => analysis.ports?.[ref] as any));
-            st.select([`block${i}`]);
-          },
-        });
+      cmds.push({
+        id: "group",
+        label: "Group selection into a block (subgraph)",
+        run: () => {
+          const here = getBody(g, st.scope);
+          let i = 1;
+          while (g.subgraphs?.[`block${i}`] || here.nodes.some((n) => n.id === `block${i}`)) i++;
+          // inside a block, the ports' types are that block's analysis
+          const ports = st.scope ? analysis.subgraphs?.[st.scope]?.ports : analysis.ports;
+          st.apply("group into block", (gr) => groupInScope(gr, st.scope, st.selection, `block${i}`, (ref) => ports?.[ref] as any));
+          st.select([`block${i}`]);
+        },
+      });
       const active = st.runs.find((r) => r.id === st.activeRun && r.status === "completed");
       if (active)
         cmds.push({
@@ -135,7 +137,7 @@ export function useCommands(): Command[] {
           },
         });
     }
-    if (st.scope) cmds.push({ id: "exit", label: "Leave block", hint: "esc", run: () => st.setScope("") });
+    if (st.scope) cmds.push({ id: "exit", label: "Leave block", hint: "esc", run: st.leaveScope });
     const goto = (scope: string, id: string) => {
       if (st.scope !== scope) st.setScope(scope);
       setTimeout(() => {

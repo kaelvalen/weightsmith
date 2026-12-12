@@ -615,7 +615,7 @@ def compile_graph(graph: ir.Graph, analysis: Analysis | None = None, python=None
     e = Emitter()
     nodes = ir.node_index(graph)
     subs = graph.get("subgraphs") or {}
-    used_subs = sorted({n["params"]["graph"] for n in graph["nodes"] if n["type"] == "Subgraph"})
+    used_subs = _used_subgraphs(graph["nodes"], subs)
     subclasses = {s: class_name(s) for s in used_subs}
 
     # Render bodies first (into separate emitters) to learn which blocks are needed.
@@ -623,7 +623,7 @@ def compile_graph(graph: ir.Graph, analysis: Analysis | None = None, python=None
     all_blocks: set[str] = set()
     user_code: dict[str, str] = {}
     for s in used_subs:
-        se, sb = _render_subgraph(s, subs[s], analysis.subgraphs[s], subclasses[s])
+        se, sb = _render_subgraph(s, subs[s], analysis.subgraphs[s], subclasses[s], subclasses)
         sub_emitters.append((se, sb))
         all_blocks |= sb.blocks
         user_code |= sb.user_code
@@ -683,7 +683,24 @@ def _append(dst: Emitter, src: Emitter) -> None:
         dst.line_nodes[ln + offset] = node
 
 
-def _render_subgraph(name: str, body_def: dict[str, Any], analysis: Analysis, cls: str) -> tuple[Emitter, Body]:
+def _used_subgraphs(nodes: list[ir.Node], subs: dict[str, Any]) -> list[str]:
+    """Every body the model reaches, through nested Subgraph nodes too, each after the bodies it uses
+    (a class must be defined before the class that builds it). The validator has ruled out cycles."""
+    out: list[str] = []
+
+    def visit(name: str) -> None:
+        if name in out:
+            return
+        for m in sorted((m["params"]["graph"] for m in subs[name]["nodes"] if m["type"] == "Subgraph")):
+            visit(m)
+        out.append(name)
+
+    for name in sorted({n["params"]["graph"] for n in nodes if n["type"] == "Subgraph"}):
+        visit(name)
+    return out
+
+
+def _render_subgraph(name: str, body_def: dict[str, Any], analysis: Analysis, cls: str, subclasses: dict[str, str]) -> tuple[Emitter, Body]:
     e = Emitter()
     nodes = {n["id"]: n for n in body_def["nodes"]}
     bparams = body_def.get("params") or {}
@@ -698,7 +715,7 @@ def _render_subgraph(name: str, body_def: dict[str, Any], analysis: Analysis, cl
     e.emit(f"    def __init__(self{sig}):")
     e.emit("        super().__init__()")
     n0 = len(e.lines)
-    _emit_init(e, body, {}, "        ")
+    _emit_init(e, body, subclasses, "        ")
     if len(e.lines) == n0:
         e.emit("        pass")
     e.emit("")

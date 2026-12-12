@@ -582,7 +582,7 @@ function MultiPanel({ ids }: { ids: string[] }) {
 /** Inside a block with nothing selected: what the block is and its parameter defaults. */
 function BlockPanel({ name }: { name: string }) {
   const apply = useStore((s) => s.apply);
-  const setScope = useStore((s) => s.setScope);
+  const leaveScope = useStore((s) => s.leaveScope);
   const graph = useStore((s) => s.graph());
   const analysis = useAnalysis();
   const def = (graph.subgraphs?.[name] ?? {}) as { params?: Record<string, unknown>; doc?: string; nodes?: Node[] };
@@ -602,8 +602,8 @@ function BlockPanel({ name }: { name: string }) {
         <div className="num mt-1 text-small text-muted">
           {def.nodes?.length ?? 0} nodes · {a ? fmtCount(a.totals.total) : "—"} params with defaults · used by {users.map((u) => u.id).join(", ") || "nothing"}
         </div>
-        <button className="mt-2" onClick={() => setScope("")}>
-          ← Back to graph
+        <button className="mt-2" onClick={leaveScope}>
+          ← Back
         </button>
       </div>
       <Section title="Description">

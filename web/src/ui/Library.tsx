@@ -78,14 +78,14 @@ export function insertTemplate(id: string, at = viewportCenter()) {
   const st = useStore.getState();
   const t = (templates as any[]).find((x) => x.id === id);
   if (!t) return;
-  if (st.scope) {
-    st.notify("blocks and models go on the top-level graph; leave this block first (Esc)", true);
+  if (st.scope && t.kind !== "block") {
+    st.notify("models go on the top-level graph; leave this block first (Esc)", true);
     return;
   }
   let ids: string[] = [];
   if (t.kind === "block") {
     st.apply(`add block ${t.name}`, (g) => {
-      const [next, nid] = insertBlock(g, "", t.id, t.block, at);
+      const [next, nid] = insertBlock(g, st.scope, t.id, t.block, at);
       ids = [nid];
       return next;
     });

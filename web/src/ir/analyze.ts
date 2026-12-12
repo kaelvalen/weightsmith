@@ -207,6 +207,8 @@ function body(
   subgraphs: NonNullable<Graph["subgraphs"]>,
   top: boolean,
   bound?: Record<string, TensorType>,
+  /** the subgraph bodies being expanded around this one, outermost first (validate.py's `stack`) */
+  stack: string[] = [],
 ): Analysis {
   const issues: Issue[] = [];
   const ports: Record<string, TensorType> = {};
@@ -237,8 +239,9 @@ function body(
       issues.push(issue("subgraph_missing", `subgraph '${p.graph}' is not defined`, id));
       ok = false;
     }
-    if (n.type === "Subgraph" && !top) {
-      issues.push(issue("subgraph_nested", "nested subgraphs are not supported in schema 1", id));
+    if (n.type === "Subgraph" && stack.includes(p.graph)) {
+      const loop = [...stack.slice(stack.indexOf(p.graph)), p.graph].join(" → ");
+      issues.push(issue("subgraph_cycle", `subgraph contains itself: ${loop}`, id));
       ok = false;
     }
     valid.set(id, ok);
@@ -314,7 +317,7 @@ function body(
     for (const [name, b] of Object.entries(subgraphs)) {
       try {
         const inst = instantiate(b as any);
-        subs[name] = body(inst.nodes, inst.edges as [string, string][], {}, false);
+        subs[name] = body(inst.nodes, inst.edges as [string, string][], subgraphs, false, undefined, [name]);
       } catch (e) {
         if (!(e instanceof ArgError)) throw e;
         subs[name] = finish({ issues: [issue("block_param", e.message)], ports: {}, params: {}, order: [], signatures: {}, losses: [], subgraphs: {} });
@@ -351,7 +354,7 @@ function body(
         env.unifyShapes([...p.shape], bound[id].shape, "out", "subgraph input ");
         outs = { out: { shape: env.resolveShape(bound[id].shape), dtype: bound[id].dtype } };
       } else if (n.type === "Subgraph") {
-        [outs, sub] = inferSubgraph(p, ins, subgraphs);
+        [outs, sub] = inferSubgraph(p, ins, subgraphs, stack);
       } else if (n.type === "PythonModule") {
         outs = {}; // shapes come from the daemon, which runs the user's infer_shape
       } else outs = RULES[n.type].infer!(p, ins, env);
@@ -423,6 +426,7 @@ function inferSubgraph(
   p: Record<string, any>,
   ins: Record<string, TensorType | null>,
   subgraphs: NonNullable<Graph["subgraphs"]>,
+  stack: string[] = [],
 ): [Record<string, TensorType>, ParamCount] {
   let b: any;
   try {
@@ -442,7 +446,7 @@ function inferSubgraph(
   let outs: Record<string, TensorType> = {};
   let counts: ParamCount = { total: 0, trainable: 0, known: true };
   for (let r = 0; r < Math.min(repeat, 2); r++) {
-    const sub = body(b.nodes, b.edges as [string, string][], {}, false, current);
+    const sub = body(b.nodes, b.edges as [string, string][], subgraphs, false, current, [...stack, p.graph]);
     const errs = sub.issues.filter((i) => i.severity === "error");
     if (errs.length) throw new ShapeError(`in ${p.graph}/${errs[0].node}: ${errs[0].message}`);
     outs = {};

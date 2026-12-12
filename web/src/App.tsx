@@ -68,7 +68,7 @@ export default function App() {
         else useStore.setState({ inspectorFocus: st.inspectorFocus + 1 });
       } else if (e.key === "Escape") {
         if (st.selection.length) st.select([]);
-        else if (st.scope) st.setScope("");
+        else if (st.scope) st.leaveScope();
       }
     };
     const onCommand = (e: Event) => {

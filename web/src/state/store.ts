@@ -99,6 +99,10 @@ interface State {
   redo: () => void;
   select: (ids: string[], edges?: [string, string][]) => void;
   setScope: (scope: string) => void;
+  /** the bodies entered to reach `scope`, outermost first (blocks inside blocks) */
+  scopeTrail: string[];
+  /** one level up: the enclosing block, or the top-level graph */
+  leaveScope: () => void;
   setJob: (part: "data" | "train" | "init", value: Record<string, any>) => void;
   branchVariant: (name: string) => void;
   switchVariant: (name: string) => void;
@@ -254,7 +258,15 @@ export const useStore = create<State>((set, get) => {
       set({ selection: ids, selectedEdges: edges });
     },
 
-    setScope: (scope) => set({ scope, selection: [], selectedEdges: [] }),
+    scopeTrail: [],
+    setScope: (scope) => {
+      const { scopeTrail: trail, scope: here } = get();
+      const body = here ? get().graph().subgraphs?.[here] : get().graph();
+      const inside = !!body?.nodes.some((n) => n.type === "Subgraph" && (n.params as any)?.graph === scope);
+      const next = !scope ? [] : trail.includes(scope) ? trail.slice(0, trail.indexOf(scope) + 1) : inside && here ? [...trail, scope] : [scope];
+      set({ scope, scopeTrail: next, selection: [], selectedEdges: [] });
+    },
+    leaveScope: () => get().setScope(get().scopeTrail.at(-2) ?? ""),
 
     setJob: (part: "data" | "train" | "init", value) => {
       const p = get().project;
@@ -401,7 +413,7 @@ export const useStore = create<State>((set, get) => {
     switchVariant: (name) => {
       const p = get().project;
       if (!p.variants[name]) return;
-      set({ project: { ...p, active: name }, selection: [], scope: "" });
+      set({ project: { ...p, active: name }, selection: [], scope: "", scopeTrail: [] });
       reanalyze();
       persist();
     },
@@ -414,7 +426,7 @@ export const useStore = create<State>((set, get) => {
 
     loadProject: (p) => {
       for (const v of Object.values(p.variants)) v.graph = ensureLayout(v.graph);
-      set({ project: p, past: [], future: [], selection: [], scope: "", activeRun: null, compare: [] });
+      set({ project: p, past: [], future: [], selection: [], scope: "", scopeTrail: [], activeRun: null, compare: [] });
       reanalyze();
       get().refreshRuns();
       persist();

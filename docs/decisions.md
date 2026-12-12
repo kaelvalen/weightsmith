@@ -18,7 +18,7 @@ what was left out on purpose.
 - `Input.params.field`: the dataset field an input is bound to (default `x`). `model.forward` takes fields as keyword arguments, so `model(**batch)` works directly. Field names must be unique, valid Python names (the validator checks).
 - A loss's `target` port is optional; when unconnected, the dataset's `target_field` (default `y`) is used. The plan's example graph is valid as written because of this.
 - `label` (the display name) and `layout` do not enter the hash; `disabled` (for nodes and modifiers, for ablation) and `frozen_params` (a per-parameter freeze mask) do.
-- Subgraph interface: the body's `Input` nodes are the instance's input ports, its `Output` nodes the output ports. For `repeat > 1` the block is inferred twice; it is an error if the output shape is not equal to the input. `tie_weights` applies a single module N times. Nested subgraphs are not in schema 1.
+- Subgraph interface: the body's `Input` nodes are the instance's input ports, its `Output` nodes the output ports. For `repeat > 1` the block is inferred twice; it is an error if the output shape is not equal to the input. `tie_weights` applies a single module N times. A body may hold Subgraph nodes of its own (bodies stay a flat, named dictionary, so the IR did not change); a body that reaches itself is a `subgraph_cycle` error, and codegen defines each block class after the classes it builds.
 - The canonical form also expands adapt defaults (`r`, `alpha`, `freeze`…), so `{"kind":"lora"}` and its fully written form give the same hash.
 - For Llama/Qwen-style decoders: `kv_heads` (GQA), `rope`/`rope_theta` and a separate `o_bias` on Attention; `GatedMLP` (SwiGLU, `gate_proj/up_proj/down_proj`); `tie_to` on Linear (shares its weight with an Embedding, counted once). `examples/qwen2_lora.json` expresses Qwen2.5-1.5B with the exact parameter count (1,543,714,304 + LoRA 2,179,072).
 - `Dim` symbols unify across the whole graph (union-find): if `D` is bound to 32 in one place, it is 32 everywhere.
@@ -236,4 +236,4 @@ showing both side by side was confusing).
 
 - Fused CUDA kernels (Mamba, MoE grouped GEMM).
 - Outside the importer's scope: a separate `head_dim` in the Qwen3/Gemma style, sliding windows (the node exists, the importer does not use it), vision towers, ResNet/ViT weights (torchvision/timm).
-- No nested subgraphs, multi-window sync or Tauri package.
+- No multi-window sync or Tauri package.
