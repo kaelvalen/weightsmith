@@ -377,6 +377,8 @@ def build(cfg: dict) -> tuple[Dataset, Dataset]:
     fields = {k: v for k, v in fields.items() if not keep or k in keep}
     ds = TensorDict(fields)
     n_val = int(len(ds) * split.get("val", 0.1))
+    if split.get("tail"):  # the file's last rows are validation, e.g. a held-out set appended by the exporter
+        return Subset(ds, range(len(ds) - n_val)), Subset(ds, range(len(ds) - n_val, len(ds)))
     perm = torch.randperm(len(ds), generator=torch.Generator().manual_seed(split.get("seed", 0))).tolist()
     # the permutation only picks the val samples; both sides keep the data's order, so shuffle: false trains in order
     return Subset(ds, sorted(perm[n_val:])), Subset(ds, sorted(perm[:n_val]))

@@ -193,6 +193,8 @@ def test_split_keeps_the_data_order():
     assert len(val) == 10 and sorted(train.indices + val.indices) == list(range(40))
     train, _ = data.build({"data": {"source": "synthetic", "n": 40, "split": {"val": 0.0}}})
     assert train.indices == list(range(40))
+    train, val = data.build({"data": {"source": "synthetic", "n": 40, "split": {"val": 0.25, "tail": True}}})
+    assert list(train.indices) == list(range(30)) and list(val.indices) == list(range(30, 40))
 
 
 def test_tokens_source_reads_windows_lazily(tmp_path):
