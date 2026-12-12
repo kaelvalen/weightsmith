@@ -367,7 +367,11 @@ def compute_weight_histogram(
             n.append(fin.sum())
         # one read-back; float64 so counts above 2**24 stay exact
         w_min, w_max, n_finite = torch.stack(
-            [torch.stack(lo).amin().double(), torch.stack(hi).amax().double(), torch.stack(n).sum().double()]
+            [
+                torch.stack(lo).amin().double(),
+                torch.stack(hi).amax().double(),
+                torch.stack(n).sum().double(),
+            ]
         ).tolist()
         n_finite = int(n_finite)
 

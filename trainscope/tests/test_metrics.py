@@ -238,7 +238,9 @@ def test_activation_median_is_exact_when_small_and_close_when_sampled():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")
 def test_fused_metrics_hold_one_float_copy_at_a_time():
     """A frozen bf16 model used to OOM: every parameter's fp32 copy was alive at once."""
-    weights = [torch.randn(4096, 4096, device="cuda").bfloat16() for _ in range(4)]  # fp32 copy: 64 MB each
+    weights = [
+        torch.randn(4096, 4096, device="cuda").bfloat16() for _ in range(4)
+    ]  # fp32 copy: 64 MB each
     copy = 4096 * 4096 * 4
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()

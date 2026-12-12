@@ -690,7 +690,5 @@ def test_param_metrics_every_n_steps_throttles_layers_but_keeps_global_and_spike
         assert row["grad_norm_before_clip"] == pytest.approx(exp, rel=1e-5)
     assert global_rows[15]["is_spike"] is True
 
-    layer_rows = read_arrow_rows_sync(
-        tmp_path / "scope_param_throttle" / "layers" / "weight.arrow"
-    )
+    layer_rows = read_arrow_rows_sync(tmp_path / "scope_param_throttle" / "layers" / "weight.arrow")
     assert [r["step"] for r in layer_rows] == [0, 4, 8, 12, 15]
