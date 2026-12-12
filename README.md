@@ -1,3 +1,5 @@
+<p align="left"><img src="web/logo.png" alt="Weightsmith" width="64" /></p>
+
 # Weightsmith
 
 A visual model-programming environment for researchers who experiment with architectures. The

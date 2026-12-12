@@ -1,4 +1,5 @@
 import { useState } from "react";
+import logoUrl from "../../logo.png";
 import { Select } from "./Select";
 import { useIssues, useStore } from "../state/store";
 import { Field } from "./Inspector";
@@ -53,17 +54,28 @@ export function TopBar() {
   const [branching, setBranching] = useState(false);
   const errors = issues.filter((i) => i.severity === "error").length;
   const view = useStore((s) => s.view);
+  const setView = useStore((s) => s.setView);
 
   if (view === "projects")
     return (
       <header className="flex h-10 shrink-0 items-center gap-6 border-b border-line px-4">
-        <span className="font-medium">Weightsmith</span>
+        <span className="flex items-center gap-2 font-medium">
+          <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
+          Weightsmith
+        </span>
         <span className="num ml-auto text-label text-muted">{daemon === "online" ? "daemon" : daemon === "offline" ? "daemon offline" : ""}</span>
       </header>
     );
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-4 border-b border-line px-4">
+      <button
+        className="flex shrink-0 items-center !border-0 !bg-transparent !p-0"
+        onClick={() => setView("projects")}
+        title="Weightsmith Projects"
+      >
+        <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
+      </button>
       <div
         className="min-w-[208px] shrink-0 text-project leading-6 font-medium [&_input]:h-8 [&_input]:border-transparent [&_input]:px-0 [&_input:focus]:border-accent"
         style={{ width: `${Math.min(36, Math.max(12, project.name.length + 1))}ch` }}
