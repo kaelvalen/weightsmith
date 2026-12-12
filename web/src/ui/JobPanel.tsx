@@ -10,6 +10,9 @@ import { Field, FixButtons, Row, Section, fmtCount } from "./Inspector";
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number.isNaN(Number(v)) ? v : Number(v));
 
+/** Share of trainable parameters; LoRA-sized fractions keep two decimals instead of rounding to 0.0%. */
+export const fmtPct = (pct: number) => (pct === 0 || pct >= 0.1 ? `${pct.toFixed(1)}%` : pct >= 0.01 ? `${pct.toFixed(2)}%` : "<0.01%");
+
 function TrainField({ k, label, path }: { k: string; label?: string; path?: string }) {
   const train = useStore((s) => s.job().train);
   const setJob = useStore((s) => s.setJob);
@@ -448,7 +451,7 @@ export function ModelOverview() {
           <span className="text-muted">trainable</span>
           <span>
             {fmtCount(t.trainable)}
-            {t.total ? <span className="text-muted"> · {((100 * t.trainable) / t.total).toFixed(1)}%</span> : null}
+            {t.total ? <span className="text-muted"> · {fmtPct((100 * t.trainable) / t.total)}</span> : null}
           </span>
           <span className="text-muted">hash</span>
           <span title={remote?.hash ?? ""}>{remote?.hash?.slice(0, 12) ?? "—"}</span>
