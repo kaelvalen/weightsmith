@@ -184,14 +184,32 @@ function DataPanel() {
   );
 }
 
+/** A data change the daemon proposed (generated sources only), applied as is. */
+function DataFix({ fix }: { fix: { label: string; patch: Record<string, unknown> } }) {
+  const data = useStore((s) => s.job().data);
+  const setJob = useStore((s) => s.setJob);
+  const what = Object.entries(fix.patch).map(([k, v]) => `${k} ${v}`).join(", ");
+  return (
+    <span className="mt-1 flex pl-4">
+      <button className="!h-5 !px-1.5 text-label" onClick={() => setJob("data", { ...data, ...fix.patch })}>
+        {fix.label} ({what})
+      </button>
+    </span>
+  );
+}
+
 /** Ways to make data and graph agree: change the Input, or (for generated data) the data. */
 function MismatchFix({ node, have }: { node: string; have: number[] }) {
   const apply = useStore((s) => s.apply);
   const data = useStore((s) => s.job().data);
   const setJob = useStore((s) => s.setJob);
   const graph = useStore((s) => s.graph());
-  const want = (graph.nodes.find((n) => n.id === node)?.params as any)?.shape?.slice(1) ?? [];
+  const params = graph.nodes.find((n) => n.id === node)?.params as any;
+  const want = params?.shape?.slice(1) ?? [];
   const synth = (data.source ?? "synthetic") === "synthetic" && have.length === 1 && want.length === 1 && typeof want[0] === "number";
+  // an integer Input reads token ids: generated data has to be token sequences, whatever kind it was
+  const tokens = params?.dtype === "i64" || params?.dtype === "i32" || (data.kind ?? "classification") === "reverse";
+  const key = tokens ? "length" : "dim";
   return (
     <span className="mt-1 flex flex-wrap gap-1 pl-4">
       <button className="!h-5 !px-1.5 text-label" onClick={() => apply(`fit ${node} to the data`, (g) => reshapeInput(g, node, have))}>
@@ -200,9 +218,9 @@ function MismatchFix({ node, have }: { node: string; have: number[] }) {
       {synth && (
         <button
           className="!h-5 !px-1.5 text-label"
-          onClick={() => setJob("data", { ...data, [(data.kind ?? "classification") === "reverse" ? "length" : "dim"]: want[0] })}
+          onClick={() => setJob("data", { ...data, ...(tokens ? { kind: "reverse" } : {}), [key]: want[0] })}
         >
-          Generate {(data.kind ?? "classification") === "reverse" ? "length" : "dim"} {want[0]}
+          Generate {key} {want[0]}
         </button>
       )}
     </span>
@@ -262,6 +280,7 @@ function PreviewPanel({ preview, refresh }: { preview: PreviewState; refresh: ()
               {c.ok ? "✓ " : "✕ "}
               {c.message}
               {!c.ok && c.node && c.have && <MismatchFix node={c.node} have={c.have} />}
+              {!c.ok && c.data_fix && <DataFix fix={c.data_fix} />}
             </li>
           ))}
         </ul>

@@ -96,7 +96,7 @@ export interface DataPreview {
     peek: string;
     stats?: { min?: number | null; max?: number | null; unique?: number; nan?: number; inf?: number };
   }[];
-  checks?: { ok: boolean; field: string; message: string; node?: string; have?: number[] }[];
+  checks?: { ok: boolean; field: string; message: string; node?: string; have?: number[]; data_fix?: { label: string; patch: Record<string, unknown> } | null }[];
   samples?: Record<string, string>[];
   split?: { train: number; val: number; exact: boolean };
 }

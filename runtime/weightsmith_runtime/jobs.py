@@ -12,6 +12,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -25,6 +26,7 @@ from weightsmith_codegen.templates import data as data_template
 from weightsmith_core import ir
 from weightsmith_codegen.emit import compile_graph
 
+from .preview import preflight
 from .store import Store, run_id
 
 LIVE = ("queued", "preparing", "running", "paused")
@@ -48,6 +50,26 @@ class Live:
     tasks: list[asyncio.Task] = field(default_factory=list)
     last_status: str = "preparing"
     stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40))
+    first_assert: str | None = None  # the first CUDA assert line; the kernel prints one per thread
+    asserts: int = 0
+
+
+_ASSERT = re.compile(r"Assertion `(.*)` failed")
+_CRASHES = [  # stderr text -> what it means for a graph, most specific first
+    (("t >= 0 && t < n_classes", "cur_target >= 0 && cur_target < n_classes", "target_val >= 0"),
+     "a target class id is outside the loss's classes (0…C−1); check the target field's range against the logits' last dim"),
+    (("index out of bounds", "srcIndex < srcSelectDimSize", "ind >=0 && ind < ind_dim_size", "indexSelect"),
+     "an index went past a table on the GPU, most often a token id ≥ an Embedding's num; the Data stage's check names the field"),
+    (("device-side assert triggered",), "a CUDA device-side assert: an index or class id out of range"),
+]
+
+
+def explain_crash(lines: list[str]) -> str | None:
+    text = "\n".join(lines)
+    for needles, meaning in _CRASHES:
+        if any(n in text for n in needles):
+            return meaning
+    return None
 
 
 class JobManager:
@@ -118,6 +140,12 @@ class JobManager:
         self._event(rid, {"type": "status", "state": "queued"})
         if not smoke["ok"]:
             self._event(rid, {"type": "error", "class": "shape", "message": smoke["issues"][0]["message"], "node": smoke["issues"][0]["node"]})
+            self.store.update_run(rid, status="failed")
+            return self.store.get_run(rid)  # type: ignore[return-value]
+        bad = await asyncio.to_thread(preflight, job["data"], job["graph"])
+        if bad:  # caught here, the run fails in a second with the field named; on the GPU it is an index assert
+            self._event(rid, {"type": "error", "class": "data", "message": bad[0]["message"], "node": bad[0].get("node"),
+                              "issues": [b["message"] for b in bad]})
             self.store.update_run(rid, status="failed")
             return self.store.get_run(rid)  # type: ignore[return-value]
         self.queue.append((rid, None))
@@ -206,6 +234,12 @@ class JobManager:
                 except json.JSONDecodeError:
                     ev = {"type": "log", "message": line}
             else:
+                if is_err and _ASSERT.search(line):
+                    # one line per GPU thread: keep the first, count the rest
+                    live.asserts += 1
+                    if live.first_assert is not None:
+                        continue
+                    live.first_assert = line
                 if is_err:
                     live.stderr_tail.append(line)
                 ev = {"type": "log", "message": line, "stream": "stderr" if is_err else "stdout"}
@@ -222,8 +256,13 @@ class JobManager:
         elif rec and rec["status"] in LIVE:
             state = "failed" if code else "completed"
             if code and not rec.get("error"):
-                tail = "\n".join(live.stderr_tail)
-                self._event(rid, {"type": "error", "class": "crash", "message": f"process exited with code {code}", "traceback": tail})
+                lines = [live.first_assert or "", *live.stderr_tail]
+                tail = "\n".join(ln for ln in live.stderr_tail if not ln.startswith("frame #"))
+                if live.asserts > 1:
+                    tail += f"\n(the assert above came from {live.asserts} GPU threads)"
+                why = explain_crash(lines)
+                msg = f"{why} (exit code {code})" if why else f"process exited with code {code}"
+                self._event(rid, {"type": "error", "class": "crash", "message": msg, "traceback": tail})
             self._event(rid, {"type": "status", "state": state, "exit_code": code})
         del self.live[rid]
         self._kick.set()
@@ -292,7 +331,7 @@ class JobManager:
             self.store.update_run(rid, error={k: v for k, v in ev.items() if k not in ("seq", "ts", "run", "type")})
             # A live process is still flushing (trainscope, checkpoints) after its error event:
             # _reap turns the exit code into the terminal state once the files are complete.
-            if ev.get("class") in ("nan", "oom", "shape", "runtime", "crash") and rid not in self.live:
+            if ev.get("class") in ("nan", "oom", "shape", "runtime", "crash", "data") and rid not in self.live:
                 self.store.update_run(rid, status="failed")
 
     def subscribe(self, rid: str) -> asyncio.Queue:
