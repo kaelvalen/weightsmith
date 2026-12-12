@@ -8,6 +8,7 @@ consumers never drift apart on the crossing rule or the explosion
 definition, both of which mirror the v1.6.0 verification experiments.
 """
 
+import json
 import logging
 import math
 import re
@@ -58,34 +59,184 @@ async def get_spike_steps(run_path: Path) -> set[int]:
     return steps
 
 
-def first_crossing_step(values: list[float]) -> int | None:
-    """Step index where ``values`` durably crosses baseline median + 3σ.
-
-    Baseline is the first 40 samples (warmup), the crossing must hold for
-    3 consecutive steps — the same robust rule used across the verification
-    experiments. The spread is the robust sigma estimate ``1.4826 * MAD``
-    (the same calibration ``ChangePointDetector`` uses), so "3σ" is a real
-    three-sigma threshold, not ``3 * raw_MAD`` (which is ≈2σ under normality).
-    Returns the step index of the first crossing (i.e. the step where the
-    3-step run began), or None when the signal never crosses. The step index
-    — not a boolean — is what lets clustering order signals chronologically.
-    """
-    if len(values) < 50:
+def _window_threshold(base: list[float]) -> float | None:
+    """Robust median + 3σ threshold for a baseline window (std fallback when MAD == 0)."""
+    finite = [v for v in base if math.isfinite(v)]
+    if not finite:
         return None
-    base = values[:40]
-    med = sorted(base)[len(base) // 2]
-    mad = sorted(abs(v - med) for v in base)[len(base) // 2]
-    threshold = med + 3.0 * mad * 1.4826
+    ordered = sorted(finite)
+    med = ordered[len(ordered) // 2]
+    mad = sorted(abs(v - med) for v in ordered)[len(ordered) // 2]
+    if mad > 0.0:
+        sigma = mad * 1.4826
+    else:
+        mean = sum(finite) / len(finite)
+        sigma = math.sqrt(sum((v - mean) ** 2 for v in finite) / len(finite))
+    return med + 3.0 * sigma
+
+
+def first_crossing_step(
+    values: list[float],
+    *,
+    warmup: int = 0,
+    window: int = 40,
+) -> int | None:
+    """Row index where ``values`` durably crosses baseline median + 3σ for 3 consecutive steps.
+
+    When ``warmup > 0`` and enough post-warmup samples exist, the baseline skips
+    the warmup prefix and uses the first ``window`` post-warmup samples so LR
+    warmup does not create false crossings. When warmup is unknown (``warmup == 0``)
+    or the series is too short, a trailing sliding window of up to ``window``
+    samples (anchored before any in-progress 3-step run) is used instead.
+    """
+    min_window = 10
+    if len(values) < min_window + 3:
+        return None
+
+    use_fixed_post_warmup = warmup > 0 and len(values) >= warmup + window + 3
+    if use_fixed_post_warmup:
+        fixed = _window_threshold(values[warmup : warmup + window])
+        if fixed is None:
+            return None
+        run = 0
+        for i in range(warmup + window, len(values)):
+            v = values[i]
+            if math.isfinite(v) and v > fixed:
+                run += 1
+            else:
+                run = 0
+            if run >= 3:
+                return i - run + 1
+        return None
+
+    start = warmup if warmup > 0 and len(values) >= warmup + min_window + 3 else 0
+    avail = len(values) - start
+    min_base = min(window, max(min_window, min(20, avail // 2)))
     run = 0
-    for i in range(40, len(values)):
+    threshold: float | None = None
+    for i in range(start + min_base, len(values)):
+        if run == 0:
+            threshold = _window_threshold(values[max(start, i - window) : i])
         v = values[i]
-        if math.isfinite(v) and v > threshold:
+        if threshold is not None and math.isfinite(v) and v > threshold:
             run += 1
         else:
             run = 0
         if run >= 3:
             return i - run + 1
     return None
+
+
+def _read_meta_sync(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _warmup_cutoff_step(meta: dict[str, Any], global_rows: list[dict]) -> int | None:
+    """Return the training step where warmup ends, from meta.json or an initial LR ramp."""
+    mc = meta.get("model_config")
+    warmup_steps: int | None = None
+    if isinstance(mc, dict):
+        train_cfg = mc.get("train")
+        if isinstance(train_cfg, dict):
+            sched = train_cfg.get("scheduler")
+            if isinstance(sched, dict) and isinstance(sched.get("warmup_steps"), (int, float)):
+                warmup_steps = int(sched["warmup_steps"])
+        if warmup_steps is None and isinstance(mc.get("warmup_steps"), (int, float)):
+            warmup_steps = int(mc["warmup_steps"])
+    if warmup_steps is not None and warmup_steps > 0:
+        return warmup_steps
+
+    # Infer an initial monotonic LR warmup ramp from global.arrow when metadata omits it.
+    if len(global_rows) >= 10:
+        lrs = [
+            float(v) if isinstance(v := r.get("lr"), (int, float)) else math.nan
+            for r in global_rows
+        ]
+        if all(math.isfinite(v) for v in lrs[:10]):
+            peak = 0
+            while peak + 1 < len(lrs) and lrs[peak + 1] > lrs[peak]:
+                peak += 1
+            if (
+                0 < peak < len(lrs) // 2
+                and lrs[peak] > lrs[0] * 1.05
+                and peak + 1 < len(global_rows)
+            ):
+                step = global_rows[peak + 1].get("step", peak + 1)
+                return int(step) if isinstance(step, (int, float)) else peak + 1
+    return None
+
+
+def _warmup_index(steps: list[int], cutoff_step: int | None) -> int:
+    if cutoff_step is None or not steps:
+        return 0
+    for i, s in enumerate(steps):
+        if s >= cutoff_step:
+            return i
+    return len(steps)
+
+
+def classify_signal_crossing(
+    global_rows: list[dict],
+    crossing_step: int,
+    *,
+    has_spike: bool,
+    window: int = 20,
+) -> str:
+    """Classify a non-loss signal crossing as ``'phase_shift'`` or ``'warning'``.
+
+    When a run has no loss spike/explosion and the loss clearly falls across
+    the crossing window without spiking upward, the surge reflects a healthy
+    learning transition (e.g. grokking) rather than training instability.
+    """
+    if has_spike or not global_rows:
+        return "warning"
+    idx = next(
+        (
+            i
+            for i, r in enumerate(global_rows)
+            if (int(r["step"]) if r.get("step") is not None else i) >= crossing_step
+        ),
+        None,
+    )
+    if idx is None:
+        return "warning"
+
+    before = [
+        float(r["loss"])
+        for r in global_rows[max(0, idx - window) : idx]
+        if r.get("loss") is not None and math.isfinite(float(r["loss"]))
+    ]
+    after_rows = global_rows[idx : min(len(global_rows), idx + max(window * 2, 10))]
+    if not before or len(after_rows) < 3:
+        return "warning"
+
+    after: list[float] = []
+    for r in after_rows:
+        val = r.get("loss")
+        if val is None or not math.isfinite(float(val)):
+            return "warning"
+        after.append(float(val))
+
+    pre_sorted = sorted(before)
+    pre = pre_sorted[len(pre_sorted) // 2]
+    tail = sorted(after[len(after) // 2 :])
+    post = tail[len(tail) // 2]
+    peak = max(after)
+
+    if pre > 0.0:
+        dropped = post < pre * 0.85
+        no_upward_spike = peak <= pre * 1.15
+    else:
+        scale = max(1.0, abs(pre))
+        dropped = post < pre - 0.15 * scale
+        no_upward_spike = peak <= pre + 0.15 * scale
+    return "phase_shift" if (dropped and no_upward_spike) else "warning"
 
 
 async def run_signal_signature(run_dir: Path) -> dict[str, Any]:
@@ -98,14 +249,23 @@ async def run_signal_signature(run_dir: Path) -> dict[str, Any]:
     chronological, not code-order.
     """
     fired: dict[str, int] = {}
+    meta = await anyio.to_thread.run_sync(_read_meta_sync, run_dir / "meta.json")
     global_rows = await read_arrow(run_dir / "global.arrow")
+    cutoff_step = _warmup_cutoff_step(meta, global_rows)
+
     if global_rows:
+        global_steps = [
+            int(r["step"]) if r.get("step") is not None else i for i, r in enumerate(global_rows)
+        ]
         grad_norms = [r.get("grad_norm_before_clip") for r in global_rows]
         if any(v is not None for v in grad_norms):
             # first_crossing_step returns a row index; report the training step.
-            idx = first_crossing_step([v or 0.0 for v in grad_norms])
+            idx = first_crossing_step(
+                [v or 0.0 for v in grad_norms],
+                warmup=_warmup_index(global_steps, cutoff_step),
+            )
             if idx is not None:
-                fired["grad_norm"] = int(global_rows[idx].get("step", idx))
+                fired["grad_norm"] = global_steps[idx]
 
         # Loss signal: a spike recorded by the detector (or a 10x loss jump in
         # the last row, which is what the objective explosion definition uses
@@ -137,7 +297,10 @@ async def run_signal_signature(run_dir: Path) -> dict[str, Any]:
                 kurtosis_steps = [int(r.get("step", i)) for i, r in enumerate(rows)]
                 break
     if kurtosis_values:
-        idx = first_crossing_step(kurtosis_values)
+        idx = first_crossing_step(
+            kurtosis_values,
+            warmup=_warmup_index(kurtosis_steps, cutoff_step),
+        )
         if idx is not None:
             fired["kurtosis"] = kurtosis_steps[idx]
 
@@ -152,7 +315,10 @@ async def run_signal_signature(run_dir: Path) -> dict[str, Any]:
                 by_step[step] = max(by_step.get(step, 0.0), max(shares))
         concentration_steps = sorted(by_step)
         concentration_values = [by_step[s] for s in concentration_steps]
-        idx = first_crossing_step(concentration_values)
+        idx = first_crossing_step(
+            concentration_values,
+            warmup=_warmup_index(concentration_steps, cutoff_step),
+        )
         if idx is not None:
             fired["concentration"] = concentration_steps[idx]
 
@@ -179,10 +345,19 @@ async def run_signal_signature(run_dir: Path) -> dict[str, Any]:
                 explosion_step = int(step)
                 break
 
+    has_spike = ("loss" in fired) or (explosion_step is not None)
+    classifications: dict[str, str] = {}
+    for name, step in fired.items():
+        if name == "loss":
+            classifications[name] = "warning"
+        else:
+            classifications[name] = classify_signal_crossing(global_rows, step, has_spike=has_spike)
+
     return {
         "fired": fired_names,
         "first": fired_names[0] if fired_names else None,
         "first_steps": fired,
+        "classifications": classifications,
         "explosion_step": explosion_step,
     }
 
@@ -192,5 +367,6 @@ __all__ = [
     "read_arrow_sync",
     "get_spike_steps",
     "first_crossing_step",
+    "classify_signal_crossing",
     "run_signal_signature",
 ]

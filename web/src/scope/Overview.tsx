@@ -97,13 +97,26 @@ export function Overview({ base, run, data, live, onSelectLayer, highlight, link
     () =>
       Object.entries((signals?.first_steps ?? {}) as Record<string, number>)
         .sort((a, b) => a[1] - b[1])
-        .map(([name, step]) => ({ name, label: SIGNAL_LABELS[name] ?? name, step, lead: first && first.startStep - step >= 0 ? first.startStep - step : null })),
+        .map(([name, step]) => {
+          const kind = ((signals?.classifications?.[name] as "warning" | "phase_shift" | undefined) ?? "warning") as "warning" | "phase_shift";
+          const baseLabel = SIGNAL_LABELS[name] ?? name;
+          const label = kind === "phase_shift" ? (name === "grad_norm" ? "grad surge (loss↓)" : `${baseLabel} (loss↓)`) : baseLabel;
+          return {
+            name,
+            label,
+            step,
+            kind,
+            lead: first && first.startStep - step >= 0 ? first.startStep - step : null,
+          };
+        }),
     [signals, first],
   );
-  const firstWarning = signalRows.find((r) => r.name !== "loss")?.step ?? null;
+  const firstWarning = signalRows.find((r) => r.name !== "loss" && r.kind !== "phase_shift")?.step ?? null;
+  const firstPhaseShift = signalRows.find((r) => r.name !== "loss" && r.kind === "phase_shift")?.step ?? null;
+  const markerStep = firstWarning ?? firstPhaseShift;
   const warmup = useMemo(() => computeWarmupBand(meta, global), [meta, global]);
   const bands = useMemo(() => [...(warmup ? [{ x0: warmup.startStep, x1: warmup.endStep, tone: "warn" as const }] : []), ...spikeBands(events)], [warmup, events]);
-  const markers = useMemo(() => (firstWarning == null ? [] : [{ x: firstWarning, kind: "note" as const }]), [firstWarning]);
+  const markers = useMemo(() => (markerStep == null ? [] : [{ x: markerStep, kind: "note" as const }]), [markerStep]);
   const yMax = useMemo(() => lossYMax(steps, losses, first?.startStep ?? null), [steps, losses, first]);
   const lossSeries = useMemo(() => [{ id: "loss", label: "loss", points: global.filter((r) => r.loss != null).map((r) => [r.step, r.loss as number] as [number, number]) }], [global]);
   const gradSeries = useMemo(
@@ -130,7 +143,11 @@ export function Overview({ base, run, data, live, onSelectLayer, highlight, link
         <div className="grid grid-cols-4 gap-4">
           {stat("final loss", fmt(last.loss ?? NaN))}
           {stat("grad norm", fmt(last.grad_norm_before_clip ?? NaN))}
-          {stat("first warning", firstWarning == null ? "none" : `step ${firstWarning}`)}
+          {firstWarning != null
+            ? stat("first warning", `step ${firstWarning}`)
+            : firstPhaseShift != null
+              ? stat("phase shift", `step ${firstPhaseShift}`)
+              : stat("first warning", "none")}
           {stat("spike window", first ? (events.length > 1 ? `${events.length} spikes, first ${first.startStep}` : first.label.toLowerCase()) : "no spike")}
         </div>
         <LineChart title="loss" series={lossSeries} height={150} yMax={yMax} bands={bands} markers={markers} syncKey={`diag-${run}`} />
@@ -150,7 +167,7 @@ export function Overview({ base, run, data, live, onSelectLayer, highlight, link
           <LayerHeatmap
             matrix={matrix}
             domain={[steps[0], steps[steps.length - 1]]}
-            warningStep={firstWarning}
+            warningStep={markerStep}
             spikeWindow={first ? { from: first.startStep, to: first.endStep } : null}
             highlight={highlight}
             onSelect={(layer) => onSelectLayer?.(layer)}
@@ -158,7 +175,9 @@ export function Overview({ base, run, data, live, onSelectLayer, highlight, link
         </div>
       </div>
       <aside className="min-w-0">
-        <div className="pb-1 text-label text-muted">signals before the spike</div>
+        <div className="pb-1 text-label text-muted">
+          {first || signalRows.some((r) => r.kind !== "phase_shift") ? "signals before the spike" : "signal transitions"}
+        </div>
         {signals == null ? (
           <p className="m-0 text-small text-muted">Loading…</p>
         ) : signalRows.length === 0 ? (
@@ -169,16 +188,16 @@ export function Overview({ base, run, data, live, onSelectLayer, highlight, link
               <tr className="text-left text-label text-muted">
                 <th className="py-1 font-normal">signal</th>
                 <th className="py-1 text-right font-normal">crossed</th>
-                <th className="py-1 text-right font-normal">lead</th>
+                <th className="py-1 text-right font-normal">{first ? "lead" : "status"}</th>
               </tr>
             </thead>
             <tbody>
               {signalRows.map((r) => (
-                <tr key={r.name} data-signal={r.name} className="border-t border-line">
-                  <td className="py-1">{r.label}</td>
+                <tr key={r.name} data-signal={r.name} data-signal-kind={r.kind} className="border-t border-line">
+                  <td className={`py-1 ${r.kind === "phase_shift" ? "text-muted" : ""}`}>{r.label}</td>
                   <td className="py-1 text-right">{r.step}</td>
-                  <td className="py-1 text-right" style={{ color: (r.lead ?? 0) > 0 ? "var(--error)" : "var(--muted)" }}>
-                    {r.lead ?? "—"}
+                  <td className="py-1 text-right" style={{ color: r.kind !== "phase_shift" && (r.lead ?? 0) > 0 ? "var(--error)" : "var(--muted)" }}>
+                    {r.kind === "phase_shift" ? "phase shift" : (r.lead ?? "—")}
                   </td>
                 </tr>
               ))}
