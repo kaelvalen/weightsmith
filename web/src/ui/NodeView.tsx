@@ -19,7 +19,7 @@ export interface NodeData extends Record<string, unknown> {
 function Peek({ inner }: { inner: NonNullable<NodeData["inner"]> }) {
   const rows = inner.body.nodes.filter((n) => n.type !== "Input" && n.type !== "Output");
   return (
-    <div className="num mx-2 mb-1 border-t border-line pt-1 text-[10px] leading-[14px]">
+    <div className="num mx-2 mb-1 border-t border-line pt-1 text-[10px] leading-3.5">
       {rows.map((n) => {
         const out = inner.analysis?.signatures?.[n.id]?.outputs?.[0];
         const t = out ? inner.analysis?.ports?.[`${n.id}.${out}`] : undefined;
@@ -135,7 +135,7 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
           <div className={`truncate font-medium ${node.disabled ? "line-through" : ""}`}>{node.label || node.id}</div>
           {inner && (
             <button
-              className="link nodrag shrink-0 !text-[10px]"
+              className="link nodrag shrink-0 text-[10px]!"
               onClick={(e) => {
                 e.stopPropagation();
                 setOpen(!open);
@@ -175,7 +175,7 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
           {node.adapt.map((a, i) => (
             <span
               key={i}
-              className="num border bg-bg px-1 text-label leading-[14px]"
+              className="num border bg-bg px-1 text-label leading-3.5"
               style={{ borderColor: selected ? "var(--accent)" : "var(--ink)", textDecoration: a.disabled ? "line-through" : undefined, color: a.disabled ? "var(--muted)" : undefined }}
             >
               {badge(a)}
