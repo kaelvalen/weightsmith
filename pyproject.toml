@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 data = ["pandas>=2.2", "pillow>=10", "datasets>=3.0"]
 hf = ["safetensors>=0.4", "huggingface_hub>=0.25", "tokenizers>=0.20", "transformers>=4.45"]
+onnx = ["onnx>=1.16", "onnxscript>=0.2", "onnxruntime>=1.18"]
 
 [project.scripts]
 weightsmith = "weightsmith_runtime.cli:main"

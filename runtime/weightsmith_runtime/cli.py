@@ -7,6 +7,7 @@
     weightsmith runs                          list runs
     weightsmith diff a.json b.json
     weightsmith export <run id> [--merge]
+    weightsmith export-onnx <run|graph.json> -o model.onnx
     weightsmith import Qwen/Qwen2.5-1.5B-Instruct     Hugging Face model → project + weights
     weightsmith doctor [--json]               check Python, PyTorch/GPU, extras, workspace
 """
@@ -185,6 +186,55 @@ def cmd_export_hf(args) -> int:
     return 0
 
 
+def cmd_export_onnx(args) -> int:
+    """Export a trained run or bare graph JSON to ONNX."""
+    from .onnx_export import export_graph_onnx, export_run_onnx
+    from .store import Store
+
+    target_path = Path(args.target)
+    dest = Path(args.out)
+    try:
+        if target_path.is_file():
+            job = _load_job(target_path)
+            info = export_graph_onnx(
+                job["graph"],
+                dest,
+                opset=args.opset,
+                batch_size=args.batch,
+                seq_len=args.seq,
+                atol=args.atol,
+                verify=not args.no_verify,
+            )
+        else:
+            store = Store(Path(args.workspace) if args.workspace else None)
+            if store.get_run(args.target) is None:
+                print(f"no run or graph file: {args.target}", file=sys.stderr)
+                return 1
+            info = export_run_onnx(
+                store,
+                args.target,
+                dest,
+                merge=not args.no_merge,
+                opset=args.opset,
+                batch_size=args.batch,
+                seq_len=args.seq,
+                atol=args.atol,
+                verify=not args.no_verify,
+            )
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+    size_kb = info["size_bytes"] / 1024.0
+    parity = (
+        f"parity ok (max_diff={info['max_abs_diff']:.2e})"
+        if info["verified"]
+        else "; ".join(info["notes"]) or "unverified"
+    )
+    print(f"wrote {info['path']} ({size_kb:.1f} KB, opset {info['opset']}) · {parity}")
+    return 0
+
+
 def cmd_import(args) -> int:
     from .importing import import_to_project
     from .store import Store
@@ -248,6 +298,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dtype", default="bf16", choices=["bf16", "f16", "f32"])
     p.add_argument("--name")
     p.set_defaults(fn=cmd_import)
+
+    p = sub.add_parser("export-onnx", help="export a trained run or graph JSON to ONNX")
+    p.add_argument("target", help="run id or path to a graph/job JSON file")
+    p.add_argument("-o", "--out", required=True, help="output .onnx file path")
+    p.add_argument("--opset", type=int, default=18, help="ONNX opset version (default: 18)")
+    p.add_argument("--batch", type=int, default=2, help="sample batch size for tracing (default: 2)")
+    p.add_argument("--seq", type=int, default=8, help="sample sequence length for tracing (default: 8)")
+    p.add_argument("--no-merge", action="store_true", help="keep LoRA adapters unmerged")
+    p.add_argument("--atol", type=float, default=1e-4, help="numerical parity tolerance (default: 1e-4)")
+    p.add_argument("--no-verify", action="store_true", help="skip onnx/onnxruntime verification")
+    p.set_defaults(fn=cmd_export_onnx)
 
     p = sub.add_parser("export-hf", help="write a run as a Hugging Face checkpoint (from_pretrained)")
     p.add_argument("run", help="run id")

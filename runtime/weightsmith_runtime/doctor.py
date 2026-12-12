@@ -36,6 +36,11 @@ OPTIONAL_GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("pillow", "PIL"),
         ("datasets", "datasets"),
     ),
+    "onnx": (
+        ("onnx", "onnx"),
+        ("onnxscript", "onnxscript"),
+        ("onnxruntime", "onnxruntime"),
+    ),
 }
 
 MIN_FREE_GB = 2.0
