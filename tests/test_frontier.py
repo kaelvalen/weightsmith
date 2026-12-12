@@ -229,3 +229,13 @@ def test_meta_smoke_builds_and_counts(name, tmp_path):
     c = compile_graph(g, validate.analyze(g))
     res = smoke_test(c.model_py, c, g, tmp_path)
     assert res["ok"] and not res["issues"], res["issues"]
+
+
+@pytest.mark.parametrize("router", ["softmax", "sigmoid"])
+def test_moe_runs_under_autocast_with_f32_input(router):
+    """Under bf16 autocast the router's logits are bf16 while the input stays f32 (e.g. after a norm)."""
+    ns = _block("MoE")
+    moe = ns["MoE"](16, 8, 4, 2, router)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        out = moe(torch.randn(2, 5, 16))
+    assert out.shape == (2, 5, 16) and torch.isfinite(out.float()).all()

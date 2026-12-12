@@ -286,7 +286,7 @@ class MoE(nn.Module):
             w = torch.softmax(top_val.float(), dim=-1).to(h.dtype)
         else:
             w = torch.sigmoid(top_val.float()).to(h.dtype)
-        gates = torch.zeros_like(logits).scatter(1, top_idx, w).t()  # E × N
+        gates = torch.zeros_like(logits, dtype=w.dtype).scatter(1, top_idx, w).t()  # E × N (router logits are bf16 under autocast)
         out = self.shared_expert(h) if self.shared_expert is not None else torch.zeros_like(h)
         if h.is_meta:  # shape-only run: every expert on every token
             if self.mode == "softmax":
@@ -300,7 +300,7 @@ class MoE(nn.Module):
                 continue
             g = gates[e, idx, None]
             y = self.experts.one(e, h[idx] * g) if self.mode == "sigmoid" else self.experts.one(e, h[idx]) * g
-            out = out.index_add(0, idx, y)
+            out = out.index_add(0, idx, y.to(out.dtype))
         return out.view(shape)
 
 
