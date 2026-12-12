@@ -37,7 +37,7 @@ function Thumb({ points }: { points?: number[][] }) {
   return (
     <svg viewBox={`${x0 - 24} ${y0 - 24} ${w + 48} ${h + 48}`} className="block h-24 w-full" preserveAspectRatio="xMidYMid meet" aria-hidden>
       {points.map(([x, y], i) => (
-        <rect key={i} x={x} y={y} width={184} height={56} rx={2} fill="var(--bg)" stroke="var(--ink)" strokeWidth={Math.max(1, w / 260)} vectorEffect="non-scaling-stroke" />
+        <rect key={i} x={x} y={y} width={184} height={56} rx={2} fill="var(--surface)" stroke="var(--ink)" strokeWidth={Math.max(1, w / 260)} vectorEffect="non-scaling-stroke" />
       ))}
     </svg>
   );
@@ -56,8 +56,8 @@ function ProjectCard({ c, current }: { c: Card; current: boolean }) {
     URL.revokeObjectURL(url);
   };
   return (
-    <article className="flex min-w-0 flex-col border bg-bg" style={{ borderColor: current ? "var(--accent)" : "var(--line)", borderRadius: 2 }}>
-      <button className="!h-auto !border-0 !border-b !border-line !p-2 text-left" onClick={() => open(c.slug)} aria-label={`Open ${c.name}`}>
+    <article className="flex min-w-0 flex-col border border-line bg-surface hover:border-ink" style={{ borderColor: current ? "var(--accent)" : undefined, borderRadius: 2 }}>
+      <button className="!h-auto !border-0 !border-b !border-line bg-bg !p-2 text-left" style={{ backgroundImage: "radial-gradient(var(--dot-grid) 1px, transparent 1px)", backgroundSize: "14px 14px" }} onClick={() => open(c.slug)} aria-label={`Open ${c.name}`}>
         <Thumb points={c.thumb} />
       </button>
       <div className="flex flex-1 flex-col gap-1 p-3">

@@ -97,7 +97,7 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
 
   return (
     <div
-      className="relative bg-bg"
+      className="relative bg-surface"
       data-paint={heat === undefined ? undefined : heat.toFixed(1)}
       data-profile={prof ? prof.share.toFixed(3) : undefined}
       data-spike-source={source || undefined}
@@ -105,10 +105,11 @@ function NodeViewImpl({ data, selected }: NodeProps & { data: NodeData }) {
       style={{
         width: NODE_W,
         background: tint
-          ? `color-mix(in srgb, var(--error) ${tint}%, var(--bg))`
+          ? `color-mix(in srgb, var(--error) ${tint}%, var(--surface))`
           : profTint
-            ? `color-mix(in srgb, var(--accent) ${profTint}%, var(--bg))`
+            ? `color-mix(in srgb, var(--accent) ${profTint}%, var(--surface))`
             : undefined,
+        boxShadow: selected ? "0 0 0 1px var(--accent)" : undefined,
         outline: source ? "2px solid var(--error)" : undefined,
         outlineOffset: 2,
         border: `1px ${frozen ? "dashed" : "solid"} ${border}`,
