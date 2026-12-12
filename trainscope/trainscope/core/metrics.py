@@ -172,12 +172,21 @@ def compute_gradient_metrics(grad: torch.Tensor | None, device: str | torch.devi
             "grad_mean": m["mean"],
         }
     grad_f = _to_compute_device(_unshard(grad), device)
-    # One host transfer for all statistics: each .item() is a device sync.
+    # Two passes (std_mean + aminmax) with one host transfer; fall back to the
+    # exact non-finite path only when an overflow/NaN appears.
+    std, mean, lo, hi = torch.stack(
+        [*torch.std_mean(grad_f, correction=0), *torch.aminmax(grad_f)]
+    ).tolist()
+    if all(math.isfinite(v) for v in (std, mean, lo, hi)):
+        return {
+            "grad_l2_norm": math.sqrt(grad_f.numel() * (std * std + mean * mean)),
+            "grad_nan_inf_ratio": 0.0,
+            "grad_max_abs": max(-lo, hi),
+            "grad_mean": mean,
+        }
     l2_norm, max_abs, mean = torch.stack(
         [grad_f.norm(2), grad_f.abs().max(), grad_f.mean()]
     ).tolist()
-    # A finite norm proves every element is finite (NaN/Inf propagate), so the
-    # elementwise count is only needed when the norm is not.
     if math.isfinite(l2_norm):
         nan_inf_ratio = 0.0
     else:
@@ -211,6 +220,17 @@ def compute_weight_metrics(weight: torch.Tensor, device: str | torch.device = "c
             "weight_min": m["min"],
         }
     w_f = _to_compute_device(_unshard(weight), device)
+    std, mean, lo, hi = torch.stack(
+        [*torch.std_mean(w_f, correction=0), *torch.aminmax(w_f)]
+    ).tolist()
+    if all(math.isfinite(v) for v in (std, mean, lo, hi)):
+        return {
+            "weight_l2_norm": math.sqrt(w_f.numel() * (std * std + mean * mean)),
+            "weight_mean": mean,
+            "weight_std": std,
+            "weight_max_abs": max(-lo, hi),
+            "weight_min": lo,
+        }
     l2_norm, mean, std, max_abs, min_v = torch.stack(
         [w_f.norm(2), w_f.mean(), w_f.std(unbiased=False), w_f.abs().max(), w_f.min()]
     ).tolist()

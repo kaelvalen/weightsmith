@@ -117,7 +117,7 @@ class TrainScope:
         # Activation stats stay on device (no sync in the forward pass) until step().
         self._act_cache: dict[str, dict | torch.Tensor] = {}
         self._hooks: list[Any] = []
-        self._moe_cache: dict[str, list[float]] = {}
+        self._moe_cache: dict[str, list[float] | torch.Tensor] = {}
         # name -> ((data_ptr, version), (weight_metrics, grad_metrics)) of frozen parameters
         self._frozen_stats: dict[str, tuple[tuple[int, int], tuple[dict, dict]]] = {}
         self._frozen_hist: dict[str, tuple[tuple[int, int], tuple[list, list]]] = {}
@@ -251,13 +251,12 @@ class TrainScope:
                     flat = tensor.detach().float().reshape(-1, tensor.shape[-1])
                     if addressor:
                         # Softmax addressing weights: mean over tokens, per slot.
-                        weights = torch.softmax(flat, dim=-1).mean(dim=0)
-                        shares = weights.tolist()
+                        # Stay on device here so the forward pass does not sync.
+                        self._moe_cache[block_name] = torch.softmax(flat, dim=-1).mean(dim=0)
                     else:
                         argmax = flat.argmax(dim=-1)
                         counts = torch.bincount(argmax, minlength=flat.shape[-1])
-                        shares = (counts / counts.sum()).tolist()
-                    self._moe_cache[block_name] = shares
+                        self._moe_cache[block_name] = counts.float() / counts.sum()
 
                 return hook
 
@@ -311,6 +310,13 @@ class TrainScope:
             rows = torch.stack([self._act_cache[k] for k in keys]).tolist()  # type: ignore[misc]
             for key, vals in zip(keys, rows):
                 self._act_cache[key] = _activation_metrics_from_stats(vals)
+
+    def _resolve_moe_cache(self) -> dict[str, list[float]]:
+        """Read cached MoE/addressor share tensors back once at step()."""
+        for key, value in list(self._moe_cache.items()):
+            if isinstance(value, torch.Tensor):
+                self._moe_cache[key] = value.tolist()
+        return cast(dict[str, list[float]], self._moe_cache)
 
     def _grad_inv_scale(self) -> float:
         """1/scale while the GradScaler still holds scaled grads, else 1."""
@@ -406,38 +412,8 @@ class TrainScope:
         # the pre-clip reading.
         inv_scale = self._grad_inv_scale()
         named_params = list(self._model.named_parameters())
-        devices = [self._metric_device(p.data) for _, p in named_params]
-        # A frozen parameter's stats change only when the tensor does: measured once,
-        # then reused while its version counter stands still (a frozen 1.5B base is
-        # otherwise read in full every step).
-        fresh = [
-            i
-            for i, (n, p) in enumerate(named_params)
-            if p.requires_grad or self._frozen_stats.get(n, (None,))[0] != (p.data_ptr(), p._version)
-        ]
-        computed = compute_param_metrics(
-            [named_params[i][1].data for i in fresh],
-            [named_params[i][1].grad for i in fresh],
-            [devices[i] for i in fresh],
-        )
-        for i, metrics in zip(fresh, computed):
-            n, p = named_params[i]
-            if not p.requires_grad:
-                self._frozen_stats[n] = ((p.data_ptr(), p._version), metrics)
-        by_index = dict(zip(fresh, computed))
-        param_metrics = [
-            by_index[i] if i in by_index else self._frozen_stats[n][1]
-            for i, (n, _) in enumerate(named_params)
-        ]
-        # Per-parameter L2s are already global (sharded ones are all-reduced), so
-        # the global norm is their root sum of squares, not another pass.
-        grad_norm_before = (
-            math.sqrt(sum(gm["grad_l2_norm"] ** 2 for _, gm in param_metrics)) * inv_scale
-        )
-        grad_norm_after = grad_norm_before if grad_norm_after_clip is None else grad_norm_after_clip
 
-        optimizer_v_norm = self._compute_optimizer_v_norm()
-        lr = self._get_lr()
+        moe_shares = self._resolve_moe_cache() if self._moe_cache else {}
 
         if not math.isfinite(loss_f):
             # Do not poison the detector's baseline with NaN/Inf.
@@ -448,14 +424,14 @@ class TrainScope:
             # Architecture-aware detectors: consume the routing/addressing
             # concentration signal instead of the loss (see the v1.3.0 and
             # v1.4.1 experiments).
-            max_share = max((max(v) for v in self._moe_cache.values()), default=0.0)
+            max_share = max((max(v) for v in moe_shares.values()), default=0.0)
             score = self._detector.update(max_share)
         else:
             score = self._detector.update(loss_f)
         is_spike = score is not None
 
         # Persist per-block expert utilization (routing shares) for the UI.
-        for block_name, shares in self._moe_cache.items():
+        for block_name, shares in moe_shares.items():
             try:
                 self._writer.append_moe(step_idx, block_name, shares)
             except Exception:
@@ -471,6 +447,54 @@ class TrainScope:
         should_histogram = (
             step_idx % self._config.histogram_every_n_steps == 0 or histogram_on_spike
         )
+        should_param_metrics = (
+            step_idx % self._config.param_metrics_every_n_steps == 0
+            or should_histogram
+            or is_spike
+            or bool(self._act_cache)
+        )
+
+        devices: list[str | torch.device] = []
+        param_metrics: list[tuple[dict, dict]] = []
+        if should_param_metrics:
+            devices = [self._metric_device(p.data) for _, p in named_params]
+            # A frozen parameter's stats change only when the tensor does: measured once,
+            # then reused while its version counter stands still (a frozen 1.5B base is
+            # otherwise read in full every step).
+            fresh = [
+                i
+                for i, (n, p) in enumerate(named_params)
+                if p.requires_grad
+                or self._frozen_stats.get(n, (None,))[0] != (p.data_ptr(), p._version)
+            ]
+            computed = compute_param_metrics(
+                [named_params[i][1].data for i in fresh],
+                [named_params[i][1].grad for i in fresh],
+                [devices[i] for i in fresh],
+            )
+            for i, metrics in zip(fresh, computed):
+                n, p = named_params[i]
+                if not p.requires_grad:
+                    self._frozen_stats[n] = ((p.data_ptr(), p._version), metrics)
+            by_index = dict(zip(fresh, computed))
+            param_metrics = [
+                by_index[i] if i in by_index else self._frozen_stats[n][1]
+                for i, (n, _) in enumerate(named_params)
+            ]
+            # Per-parameter L2s are already global (sharded ones are all-reduced), so
+            # the global norm is their root sum of squares, not another pass.
+            grad_norm_before = (
+                math.sqrt(sum(gm["grad_l2_norm"] ** 2 for _, gm in param_metrics)) * inv_scale
+            )
+        else:
+            grad_norm_before = (
+                self._global_l2_norm([p.grad for _, p in named_params if p.grad is not None])
+                * inv_scale
+            )
+        grad_norm_after = grad_norm_before if grad_norm_after_clip is None else grad_norm_after_clip
+
+        optimizer_v_norm = self._compute_optimizer_v_norm()
+        lr = self._get_lr()
 
         global_snap = {
             "step": step_idx,
@@ -492,55 +516,56 @@ class TrainScope:
         self._run_metric_plugins(step_idx)
 
         layer_snaps: dict[str, dict] = {}
-        self._resolve_act_cache()
-        for (name, param), compute_dev, (weight_metrics, grad_metrics) in zip(
-            named_params, devices, param_metrics
-        ):
-            module_name = name.rsplit(".", 1)[0] if "." in name else name
-            if should_histogram:
-                key = (param.data_ptr(), param._version)
-                cached = None if param.requires_grad else self._frozen_hist.get(name)
-                if cached is not None and cached[0] == key:
-                    hist_counts, hist_edges = cached[1]  # unchanged frozen tensor
+        if should_param_metrics:
+            self._resolve_act_cache()
+            for (name, param), compute_dev, (weight_metrics, grad_metrics) in zip(
+                named_params, devices, param_metrics
+            ):
+                module_name = name.rsplit(".", 1)[0] if "." in name else name
+                if should_histogram:
+                    key = (param.data_ptr(), param._version)
+                    cached = None if param.requires_grad else self._frozen_hist.get(name)
+                    if cached is not None and cached[0] == key:
+                        hist_counts, hist_edges = cached[1]  # unchanged frozen tensor
+                    else:
+                        hist_counts, hist_edges = compute_weight_histogram(
+                            param.data, n_bins=self._config.n_histogram_bins, device=compute_dev
+                        )
+                        if not param.requires_grad:
+                            self._frozen_hist[name] = (key, (hist_counts, hist_edges))
                 else:
-                    hist_counts, hist_edges = compute_weight_histogram(
-                        param.data, n_bins=self._config.n_histogram_bins, device=compute_dev
-                    )
-                    if not param.requires_grad:
-                        self._frozen_hist[name] = (key, (hist_counts, hist_edges))
-            else:
-                hist_counts, hist_edges = [], []
+                    hist_counts, hist_edges = [], []
 
-            # Activation metrics are only computed every
-            # activation_metrics_every_n_steps steps (see the forward hook in
-            # attach()). On the other steps the cache is empty; write None
-            # instead of a zero placeholder so "not measured" stays distinct
-            # from "measured and zero" in the UI.
-            act_metrics = cast(dict, self._act_cache.get(module_name) or {})  # resolved above
+                # Activation metrics are only computed every
+                # activation_metrics_every_n_steps steps (see the forward hook in
+                # attach()). On the other steps the cache is empty; write None
+                # instead of a zero placeholder so "not measured" stays distinct
+                # from "measured and zero" in the UI.
+                act_metrics = cast(dict, self._act_cache.get(module_name) or {})  # resolved above
 
-            layer_name = name
-            layer_snap = {
-                "step": step_idx,
-                "grad_l2_norm": grad_metrics.get("grad_l2_norm", 0.0) * inv_scale,
-                "weight_l2_norm": weight_metrics.get("weight_l2_norm", 0.0),
-                "act_mean": act_metrics.get("act_mean"),
-                "act_std": act_metrics.get("act_std"),
-                "act_max_abs": act_metrics.get("act_max_abs"),
-                "act_kurtosis": act_metrics.get("act_kurtosis"),
-                "grad_nan_inf_ratio": grad_metrics.get("grad_nan_inf_ratio", 0.0),
-                "hist_counts": hist_counts,
-                "hist_edges": hist_edges,
-                "grad_max_abs": grad_metrics.get("grad_max_abs", 0.0) * inv_scale,
-                "grad_mean": grad_metrics.get("grad_mean", 0.0) * inv_scale,
-                "weight_mean": weight_metrics.get("weight_mean", 0.0),
-                "weight_std": weight_metrics.get("weight_std", 0.0),
-                "weight_max_abs": weight_metrics.get("weight_max_abs", 0.0),
-                "weight_min": weight_metrics.get("weight_min", 0.0),
-                "act_min": act_metrics.get("act_min"),
-                "act_max": act_metrics.get("act_max"),
-                "act_median": act_metrics.get("act_median"),
-            }
-            layer_snaps[layer_name] = layer_snap
+                layer_name = name
+                layer_snap = {
+                    "step": step_idx,
+                    "grad_l2_norm": grad_metrics.get("grad_l2_norm", 0.0) * inv_scale,
+                    "weight_l2_norm": weight_metrics.get("weight_l2_norm", 0.0),
+                    "act_mean": act_metrics.get("act_mean"),
+                    "act_std": act_metrics.get("act_std"),
+                    "act_max_abs": act_metrics.get("act_max_abs"),
+                    "act_kurtosis": act_metrics.get("act_kurtosis"),
+                    "grad_nan_inf_ratio": grad_metrics.get("grad_nan_inf_ratio", 0.0),
+                    "hist_counts": hist_counts,
+                    "hist_edges": hist_edges,
+                    "grad_max_abs": grad_metrics.get("grad_max_abs", 0.0) * inv_scale,
+                    "grad_mean": grad_metrics.get("grad_mean", 0.0) * inv_scale,
+                    "weight_mean": weight_metrics.get("weight_mean", 0.0),
+                    "weight_std": weight_metrics.get("weight_std", 0.0),
+                    "weight_max_abs": weight_metrics.get("weight_max_abs", 0.0),
+                    "weight_min": weight_metrics.get("weight_min", 0.0),
+                    "act_min": act_metrics.get("act_min"),
+                    "act_max": act_metrics.get("act_max"),
+                    "act_median": act_metrics.get("act_median"),
+                }
+                layer_snaps[layer_name] = layer_snap
 
         self._buffer.add(global_snap, layer_snaps)
         self._writer.append_global(global_snap)

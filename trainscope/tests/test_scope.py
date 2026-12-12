@@ -657,3 +657,40 @@ def test_frozen_parameter_histograms_are_reused_until_the_tensor_changes(tmp_pat
     assert edges(2, "0.weight")[0] == pytest.approx(2 * edges(1, "0.weight")[0])  # measured again
     assert edges(2, "0.weight")[-1] == pytest.approx(2 * edges(1, "0.weight")[-1])
     assert edges(0, "1.weight") != edges(1, "1.weight")  # trainable: measured every time
+
+
+def test_param_metrics_every_n_steps_throttles_layers_but_keeps_global_and_spikes(tmp_path):
+    """Non-sampled steps skip per-layer stats while preserving exact global
+    grad_norm every step and still capturing full layer metrics on spikes."""
+    model = nn.Linear(4, 1)
+    opt = torch.optim.SGD(model.parameters(), lr=0.01)
+    cfg = TrainScopeConfig(
+        run_dir=str(tmp_path),
+        run_name="scope_param_throttle",
+        param_metrics_every_n_steps=4,
+        activation_metrics_every_n_steps=4,
+        histogram_every_n_steps=100,
+        detector={"name": "z_score", "threshold": 3.0, "min_observations": 10},
+    )
+    scope = TrainScope(model, opt, cfg).attach()
+
+    expected_norms = []
+    for i in range(16):
+        opt.zero_grad()
+        model.weight.grad = torch.full_like(model.weight, float(i + 1))
+        model.bias.grad = torch.full_like(model.bias, float(i + 1))
+        expected_norms.append(_grad_l2_norm(model))
+        loss = 50.0 if i == 15 else 1.0 + 0.01 * (i % 2)
+        scope.step(loss, batch_index=i)
+    scope.detach()
+
+    global_rows = read_arrow_rows_sync(tmp_path / "scope_param_throttle" / "global.arrow")
+    assert len(global_rows) == 16
+    for row, exp in zip(global_rows, expected_norms):
+        assert row["grad_norm_before_clip"] == pytest.approx(exp, rel=1e-5)
+    assert global_rows[15]["is_spike"] is True
+
+    layer_rows = read_arrow_rows_sync(
+        tmp_path / "scope_param_throttle" / "layers" / "weight.arrow"
+    )
+    assert [r["step"] for r in layer_rows] == [0, 4, 8, 12, 15]

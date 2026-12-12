@@ -14,6 +14,7 @@ def minimal() -> dict:
         "decimation_factor": 20,
         "histogram_every_n_steps": 100,
         "activation_metrics_every_n_steps": 50,
+        "param_metrics_every_n_steps": 10,
         "activation_layer_filter": ["attn", "mlp"],
         "track_memory": False,
     }
@@ -30,6 +31,7 @@ def debug() -> dict:
         "full_resolution_window": 2000,
         "histogram_every_n_steps": 1,
         "activation_metrics_every_n_steps": 1,
+        "param_metrics_every_n_steps": 1,
         "track_memory": True,
     }
 

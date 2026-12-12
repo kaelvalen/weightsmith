@@ -61,6 +61,7 @@ def _coerce_value(field_name: str, raw: str) -> Any:
         "spike_window_after",
         "n_histogram_bins",
         "histogram_every_n_steps",
+        "param_metrics_every_n_steps",
         "activation_metrics_every_n_steps",
         "trace_every_n_steps",
         "rank",
@@ -93,6 +94,10 @@ class TrainScopeConfig:
     # Activation kurtosis (pow4 + std per layer) is also non-trivial at scale.
     # Compute every N steps; spike steps always get full activation metrics.
     activation_metrics_every_n_steps: int = 5
+    # Per-layer weight and gradient statistics (mean/std/min/max/l2) can
+    # dominate small-model step time. Compute every N steps; global grad
+    # norm is still computed every step and spikes always capture full layers.
+    param_metrics_every_n_steps: int = 1
     # Only capture activation metrics for layers whose name contains one of
     # these substrings. None means capture all leaf layers.
     activation_layer_filter: list[str] | None = None
@@ -160,6 +165,8 @@ class TrainScopeConfig:
             raise ValueError("histogram_every_n_steps must be >= 1")
         if self.activation_metrics_every_n_steps < 1:
             raise ValueError("activation_metrics_every_n_steps must be >= 1")
+        if self.param_metrics_every_n_steps < 1:
+            raise ValueError("param_metrics_every_n_steps must be >= 1")
         if self.trace_every_n_steps < 1:
             raise ValueError("trace_every_n_steps must be >= 1")
         if self.compaction_every_n_steps < 1:
@@ -213,6 +220,7 @@ class TrainScopeConfig:
             "n_histogram_bins": self.n_histogram_bins,
             "histogram_every_n_steps": self.histogram_every_n_steps,
             "activation_metrics_every_n_steps": self.activation_metrics_every_n_steps,
+            "param_metrics_every_n_steps": self.param_metrics_every_n_steps,
             "activation_layer_filter": self.activation_layer_filter,
             "stop_on_spike": self.stop_on_spike,
             "trace_every_n_steps": self.trace_every_n_steps,
