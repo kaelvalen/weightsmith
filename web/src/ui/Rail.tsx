@@ -40,7 +40,7 @@ export function Rail() {
         onClick={() => setView(v)}
       >
         <span>{LABELS[v]}</span>
-        {keyNum && !hasMark && <span className="num text-[10px] text-muted opacity-60">{keyNum}</span>}
+        {keyNum && !hasMark && <span className="num text-[10px] text-muted opacity-60" aria-hidden>{keyNum}</span>}
       </button>
     );
   };
