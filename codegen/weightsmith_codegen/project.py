@@ -124,8 +124,9 @@ def _config(job: dict[str, Any], compiled: Compiled) -> dict[str, Any]:
             if tgt is not None:
                 tn = nodes[ir.split_ref(tgt)[0]]
                 target_field = expand_defaults("Input", tn.get("params", {}))["field"] if tn["type"] == "Input" else None
-            if src and target_field:
-                metrics["accuracy"] = {"logits": ir.split_ref(src)[0], "target": target_field}
+            logits = next((name for name, ref in compiled.outputs.items() if ref == src), None)
+            if logits and target_field:
+                metrics["accuracy"] = {"logits": logits, "target": target_field}
                 break
     lm = {}
     if metrics.get("accuracy"):

@@ -218,3 +218,27 @@ def test_tokens_source_reads_windows_lazily(tmp_path):
     assert p["ok"], p
     with pytest.raises(ValueError, match="dtype"):
         data.build({"data": {**cfg, "dtype": "float32"}})
+
+
+def test_accuracy_reads_logits_from_a_port_of_a_multi_output_node(tmp_path):
+    """The model names such an output node_port; validation must ask for it by that name."""
+    import subprocess, sys
+
+    nodes = [
+        {"id": "x", "type": "Input", "params": {"shape": ["B", 8]}},
+        {"id": "fc", "type": "Linear", "params": {"in": 8, "out": 8}},
+        {"id": "arms", "type": "Chunk", "params": {"dim": -1}},
+        {"id": "loss", "type": "CrossEntropy"},
+    ]
+    edges = [["x.out", "fc.in"], ["fc.out", "arms.in"], ["arms.b", "loss.logits"]]
+    job = {
+        "graph": {"schema": 1, "name": "arms", "nodes": nodes, "edges": edges},
+        "data": {"source": "synthetic", "task": "classification", "dim": 8, "classes": 4, "n": 64},
+        "train": {"max_steps": 1, "batch_size": 16},
+    }
+    out = tmp_path / "run"
+    assert "arms_b" in write_run(job, out).outputs
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    r = subprocess.run([sys.executable, "train.py"], cwd=out, env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    assert "val_accuracy" in r.stdout
