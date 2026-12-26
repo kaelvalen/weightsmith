@@ -124,7 +124,7 @@ export function TopBar() {
     return (
       <header className="flex h-10 shrink-0 items-center gap-4 border-b border-line bg-surface px-4">
         <span className="flex items-center gap-2 font-medium">
-          <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
+          <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 object-contain [filter:var(--logo-filter)]" />
           Weightsmith
         </span>
         <div className="ml-auto flex items-center gap-2.5">
@@ -144,7 +144,7 @@ export function TopBar() {
         onClick={() => setView("projects")}
         title="Weightsmith Projects"
       >
-        <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 rounded-sm object-contain" />
+        <img src={logoUrl} alt="Weightsmith" className="h-5 w-5 object-contain [filter:var(--logo-filter)]" />
       </button>
       <div
         className="min-w-[180px] shrink-0 text-project leading-6 font-medium [&_input]:h-8 [&_input]:border-transparent [&_input]:px-0 [&_input:focus]:border-accent"

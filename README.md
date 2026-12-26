@@ -1,4 +1,7 @@
-<p align="left"><img src="web/logo.png" alt="Weightsmith" width="64" /></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/logo.png">
+  <img src="web/logo-on-light.png" alt="Weightsmith" width="64">
+</picture>
 
 # Weightsmith
 

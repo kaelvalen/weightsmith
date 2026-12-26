@@ -26,6 +26,7 @@
   --code-string: #1a7f37;
   --code-number: #a65e00;
   --code-tag: #8250df;
+  --logo-filter: invert(1); /* logo.png is white */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -45,6 +46,7 @@
     --code-string: #5fbf75;
     --code-number: #e0a052;
     --code-tag: #b392f0;
+    --logo-filter: none;
     color-scheme: dark;
   }
 }
@@ -64,6 +66,7 @@
   --code-string: #5fbf75;
   --code-number: #e0a052;
   --code-tag: #b392f0;
+  --logo-filter: none;
   color-scheme: dark;
 }
 
